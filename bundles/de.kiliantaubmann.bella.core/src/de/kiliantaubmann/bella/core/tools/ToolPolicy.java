@@ -141,19 +141,39 @@ public final class ToolPolicy {
 
 	private final List<Rule> userRules;
 	private final ChatMode mode;
+	private final boolean confirmChanges;
 
 	public ToolPolicy(List<Rule> userRules) {
 		this(userRules, ChatMode.NORMAL);
 	}
 
 	public ToolPolicy(List<Rule> userRules, ChatMode mode) {
+		this(userRules, mode, false);
+	}
+
+	private ToolPolicy(List<Rule> userRules, ChatMode mode, boolean confirmChanges) {
 		this.userRules = List.copyOf(userRules);
 		this.mode = mode == null ? ChatMode.NORMAL : mode;
+		this.confirmChanges = confirmChanges;
 	}
 
 	/** The same rules in another chat mode. */
 	public ToolPolicy withMode(ChatMode newMode) {
-		return new ToolPolicy(userRules, newMode);
+		return new ToolPolicy(userRules, newMode, confirmChanges);
+	}
+
+	/**
+	 * The same rules, but every call that is not known to be read only asks,
+	 * whatever a rule or the mode says; for programs outside Bella's chat,
+	 * which must never change anything without the developer's consent.
+	 */
+	public ToolPolicy confirmingChanges() {
+		return new ToolPolicy(userRules, mode, true);
+	}
+
+	/** Whether every change asks first (see {@link #confirmingChanges()}). */
+	public boolean confirmsChanges() {
+		return confirmChanges;
 	}
 
 	public ChatMode mode() {
@@ -225,6 +245,26 @@ public final class ToolPolicy {
 	}
 
 	public Decision decide(ToolSpec tool, JsonObject input) {
+		Decision d = decideByRules(tool, input);
+		return d == Decision.AUTO && confirmChanges
+				&& (tool.kind() != ToolSpec.Kind.READ || defaultAsks(tool, input)) ? Decision.CONFIRM : d;
+	}
+
+	/**
+	 * Whether a default rule asks for this call in every mode: also read-only
+	 * tools that change Bella's own state (adt_dev_package 'set'), which a user
+	 * rule such as {@code adt_*=AUTO} must not wave through for other programs.
+	 */
+	private static boolean defaultAsks(ToolSpec tool, JsonObject input) {
+		for (Rule r : DEFAULT_RULES) {
+			if (r.matches(tool.name(), input)) {
+				return r.decision() == Decision.ASK;
+			}
+		}
+		return false;
+	}
+
+	private Decision decideByRules(ToolSpec tool, JsonObject input) {
 		Decision configured = configured(tool, input);
 		if (configured == Decision.DENY || blockedByPlan(tool)) {
 			return Decision.DENY;

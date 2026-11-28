@@ -333,7 +333,8 @@ class WorkbenchSmokeTest {
 		Shell shell = new Shell(Display.getCurrent());
 		try {
 			for (PreferencePage p : List.<PreferencePage>of(new BellaPreferencePage(), new ToolsPreferencePage(),
-					new ConventionsPreferencePage(), new LogPreferencePage())) {
+					new ConventionsPreferencePage(), new LogPreferencePage(),
+					new de.kiliantaubmann.bella.ui.prefs.ExternalMcpPreferencePage())) {
 				((org.eclipse.ui.IWorkbenchPreferencePage) p).init(PlatformUI.getWorkbench());
 				p.createControl(shell);
 				assertTrue(p.performOk());
@@ -442,6 +443,114 @@ class WorkbenchSmokeTest {
 		assertTrue(notes.contains(Messages.fmt("diff.lint", 2)), notes);
 		assertTrue(notes.contains("Line 1 [warning] select_star"), notes);
 		assertEquals("", CodeActions.previewNotes(List.of(), List.of()));
+	}
+
+	@Test
+	void otherProgramsReachBellasOwnToolsOnlyWhenSwitchedOn() throws Exception {
+		BellaPlugin plugin = BellaPlugin.getDefault();
+		assertFalse(plugin.prefs().getDefaultBoolean(Prefs.MCP_EXTERNAL_ENABLED), "off by default");
+		assertFalse(plugin.externalMcp().running());
+		// own preferences and a token in memory: secure storage would ask for its master password
+		var prefs = new org.eclipse.jface.preference.PreferenceStore();
+		prefs.setDefault(Prefs.MCP_EXTERNAL_MODE, "NORMAL");
+		String[] token = { "" };
+		var mcp = new de.kiliantaubmann.bella.ui.internal.ExternalMcp(prefs,
+				new de.kiliantaubmann.bella.ui.internal.ExternalMcp.TokenStore() {
+					@Override
+					public String get() {
+						return token[0];
+					}
+
+					@Override
+					public void put(String t) {
+						token[0] = t;
+					}
+				}, de.kiliantaubmann.bella.ui.internal.ExternalMcp.TokenThread.CALLER, plugin.tools(), plugin::policy, java.nio.file.Files.createTempDirectory("bella-mcp"), "test");
+		int port;
+		try (java.net.ServerSocket free = new java.net.ServerSocket(0)) {
+			port = free.getLocalPort();
+		}
+		try {
+			prefs.setValue(Prefs.MCP_EXTERNAL_PORT, port);
+			prefs.setValue(Prefs.MCP_EXTERNAL_ENABLED, true);
+			mcp.apply();
+			assertTrue(mcp.running(), String.valueOf(mcp.problem()));
+			assertTrue(mcp.token().matches("[0-9a-f]{64}"));
+			var client = new de.kiliantaubmann.bella.core.mcp.McpClient(
+					new de.kiliantaubmann.bella.core.mcp.StreamableHttpTransport(
+							java.net.URI.create("http://127.0.0.1:" + port + "/mcp"), mcp.token(),
+							de.kiliantaubmann.bella.core.util.HttpTransport.jdk()));
+			try {
+				client.initialize("smoke");
+				List<String> names = client.listTools().stream().map(t -> t.name()).toList();
+				assertTrue(names.contains("abap_lint") && names.stream().anyMatch(n -> n.startsWith("debug_")),
+						names.toString());
+				assertFalse(names.contains("ask_user"), names.toString());
+			} finally {
+				client.close();
+			}
+			// another mode than those offered falls back to asking before changes
+			prefs.setValue(Prefs.MCP_EXTERNAL_MODE, "AUTO");
+			assertEquals(de.kiliantaubmann.bella.core.tools.ChatMode.NORMAL, mcp.mode());
+			prefs.setValue(Prefs.MCP_EXTERNAL_ENABLED, false);
+			mcp.apply();
+			assertFalse(mcp.running());
+		} finally {
+			mcp.close();
+		}
+	}
+
+	@Test
+	void aTokenSecureStorageCannotKeepStaysTheSameUntilRestart() throws Exception {
+		var prefs = new org.eclipse.jface.preference.PreferenceStore();
+		java.nio.file.Path state = java.nio.file.Files.createTempDirectory("bella-mcp");
+		var mcp = new de.kiliantaubmann.bella.ui.internal.ExternalMcp(prefs,
+				new de.kiliantaubmann.bella.ui.internal.ExternalMcp.TokenStore() {
+					@Override
+					public String get() {
+						return ""; // as SecureStore after a StorageException
+					}
+
+					@Override
+					public void put(String t) {
+						// lost, as SecureStore only logs
+					}
+				}, de.kiliantaubmann.bella.ui.internal.ExternalMcp.TokenThread.CALLER, BellaPlugin.getDefault().tools(), BellaPlugin.getDefault()::policy, state, "test");
+		String first = mcp.token();
+		assertEquals(first, mcp.token(), "the server and the copied commands must use the same token");
+		assertTrue(mcp.tokenNotSaved());
+		mcp.newToken();
+		assertFalse(first.equals(mcp.token()));
+		assertEquals(mcp.token(), mcp.token());
+	}
+
+	@Test
+	void theCopilotFileIsPrivateAlsoWhenItExistedBefore() throws Exception {
+		org.junit.jupiter.api.Assumptions.assumeTrue(
+				java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+		java.nio.file.Path state = java.nio.file.Files.createTempDirectory("bella-mcp");
+		java.nio.file.Path file = state.resolve("mcp").resolve("bella-adt-copilot.json");
+		java.nio.file.Files.createDirectories(file.getParent());
+		java.nio.file.Files.writeString(file, "{}");
+		java.nio.file.Files.setPosixFilePermissions(file,
+				java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+		String[] token = { "" };
+		var mcp = new de.kiliantaubmann.bella.ui.internal.ExternalMcp(new org.eclipse.jface.preference.PreferenceStore(),
+				new de.kiliantaubmann.bella.ui.internal.ExternalMcp.TokenStore() {
+					@Override
+					public String get() {
+						return token[0];
+					}
+
+					@Override
+					public void put(String t) {
+						token[0] = t;
+					}
+				}, de.kiliantaubmann.bella.ui.internal.ExternalMcp.TokenThread.CALLER, BellaPlugin.getDefault().tools(), BellaPlugin.getDefault()::policy, state, "test");
+		assertEquals(file, mcp.writeCopilotFile(8123));
+		assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions
+				.toString(java.nio.file.Files.getPosixFilePermissions(file)));
+		assertFalse(mcp.tokenNotSaved());
 	}
 
 	@Test

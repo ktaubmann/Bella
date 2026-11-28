@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Predicate;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -38,9 +40,11 @@ import de.kiliantaubmann.bella.core.util.Log;
 
 /**
  * Minimal MCP server ("Streamable HTTP", JSON responses) that offers Bella's
- * tools to the Claude Code CLI. It listens on the loopback interface only and
- * requires a random bearer token, so only the CLI started by Bella can call
- * it. Every call goes through the {@link ToolExecutor}: policy, open-editor
+ * tools to the Claude Code or Copilot CLI started by Bella, or, with a fixed
+ * port and token, to other programs on the developer's machine. It listens
+ * on the loopback interface only, requires a bearer token and refuses
+ * requests a web page could send (foreign {@code Origin} or {@code Host}).
+ * Every call goes through the {@link ToolExecutor}: policy, open-editor
  * router and confirmation apply exactly as in Bella's own chat.
  */
 public final class McpServer implements AutoCloseable {
@@ -57,32 +61,95 @@ public final class McpServer implements AutoCloseable {
 	public static final int TOOL_TIMEOUT_MILLIS = 1_800_000;
 	/** Characters of a late result reported to the model. */
 	static final int LATE_RESULT_CHARS = 1_500;
+	/** Header that carries the session the server handed out in {@code initialize}. */
+	static final String SESSION_HEADER = "Mcp-Session-Id";
+	/** Sessions kept at most; the oldest is dropped beyond, for clients that never end theirs. */
+	static final int MAX_SESSIONS = 64;
+	/** The client of the tool call running on this thread, for the confirmation dialog. */
+	private static final ThreadLocal<String> CALLER = new ThreadLocal<>();
 
 	private final ToolExecutor executor;
 	private final String version;
 	private final String token;
+	private final int port;
+	private final Predicate<ToolSpec> offered;
+	private final String instructions;
+	private volatile Runnable refresh = () -> {
+	};
 	private ServerSocket socket;
 	private ExecutorService pool;
 	private volatile ToolExecutor.Observer observer = ToolExecutor.Observer.NONE;
 	private volatile CancelToken cancel = CancelToken.NONE;
 	/** Running tool calls by JSON-RPC id, so that {@code notifications/cancelled} can stop them. */
 	private final Map<String, CancelToken> running = new ConcurrentHashMap<>();
-	/** Results of calls that went on after the caller had given up; reported with the next call. */
-	private final List<String> late = new ArrayList<>();
+	/**
+	 * One client's connection: its name and the results of its calls that went
+	 * on after it had given up, reported with its next call and to no one else.
+	 */
+	private static final class Session {
+		final String id;
+		final String clientName;
+		/** Guarded by itself, as is {@link #closed}. */
+		final List<String> late = new ArrayList<>();
+		/** Ended or dropped: late results go to {@link McpServer#orphaned} instead. */
+		boolean closed;
 
+		Session(String id, String clientName) {
+			this.id = id;
+			this.clientName = clientName;
+		}
+
+		/** Key of a running call: JSON-RPC ids are only unique within one client. */
+		String key(JsonElement requestId) {
+			return id + " " + requestId;
+		}
+	}
+
+	/** Sessions by id, oldest first. */
+	private final Map<String, Session> sessions = new LinkedHashMap<>();
+	/** Clients that send no session id; they share one session as before sessions existed. */
+	private final Session anonymous = new Session("", null);
+	/**
+	 * Late results of sessions that ended or were dropped before they could be
+	 * reported, by client name ({@code ""} for clients without one); the next
+	 * session of that client takes them over.
+	 */
+	private final Map<String, List<String>> orphaned = new HashMap<>();
+
+	/** A private server for a CLI Bella starts: any free port, a random token, all tools. */
 	public McpServer(ToolExecutor executor, String version) {
+		this(executor, version, newToken(), 0, t -> true,
+				"Tools of the Bella Eclipse plug-in. adt_* tools act on the SAP system through the developer's ADT logon.");
+	}
+
+	/**
+	 * @param token        the bearer token callers must send
+	 * @param port         loopback port, 0 for any free one
+	 * @param offered      the tools listed and callable; others count as unknown
+	 * @param instructions the server's instructions for the client's model
+	 */
+	public McpServer(ToolExecutor executor, String version, String token, int port, Predicate<ToolSpec> offered,
+			String instructions) {
 		this.executor = executor;
 		this.version = version;
+		this.token = token;
+		this.port = port;
+		this.offered = offered;
+		this.instructions = instructions;
+	}
+
+	/** A random bearer token (64 hex digits). */
+	public static String newToken() {
 		byte[] random = new byte[32];
 		new SecureRandom().nextBytes(random);
-		this.token = HexFormat.of().formatHex(random);
+		return HexFormat.of().formatHex(random);
 	}
 
 	public synchronized void start() throws IOException {
 		if (socket != null) {
 			return;
 		}
-		socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+		socket = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
 		pool = Executors.newCachedThreadPool(r -> {
 			Thread t = new Thread(r, "bella-mcp-server");
 			t.setDaemon(true);
@@ -115,20 +182,28 @@ public final class McpServer implements AutoCloseable {
 		return token;
 	}
 
+	/**
+	 * Reads the tool list again before it is listed, and before a call of a
+	 * tool not known yet. The CLIs Bella starts need none, since the chat has
+	 * just refreshed the registry; another program may come before any chat.
+	 */
+	public void refreshToolsWith(Runnable refresh) {
+		this.refresh = refresh == null ? () -> {
+		} : refresh;
+	}
+
+	/**
+	 * The name the client gave in {@code initialize} whose tool call runs on
+	 * the current thread; {@code null} outside a call or for a client that
+	 * sends no session id.
+	 */
+	public static String callerName() {
+		return CALLER.get();
+	}
+
 	/** {@code mcpServers} entry for Claude Code's {@code --mcp-config}. */
 	public JsonObject claudeCodeConfig(String serverName) {
-		JsonObject headers = new JsonObject();
-		headers.addProperty("Authorization", "Bearer " + token);
-		JsonObject server = new JsonObject();
-		server.addProperty("type", "http");
-		server.addProperty("url", url());
-		server.add("headers", headers);
-		server.addProperty("timeout", TOOL_TIMEOUT_MILLIS);
-		JsonObject servers = new JsonObject();
-		servers.add(serverName, server);
-		JsonObject root = new JsonObject();
-		root.add("mcpServers", servers);
-		return root;
+		return McpSetupCommands.servers(serverName, McpSetupCommands.claudeCodeEntry(url(), token));
 	}
 
 	/**
@@ -139,11 +214,7 @@ public final class McpServer implements AutoCloseable {
 	 * while the confirmation dialog is open.
 	 */
 	public JsonObject copilotConfig(String serverName) {
-		JsonObject root = claudeCodeConfig(serverName);
-		JsonArray tools = new JsonArray();
-		tools.add("*");
-		root.getAsJsonObject("mcpServers").getAsJsonObject(serverName).add("tools", tools);
-		return root;
+		return McpSetupCommands.servers(serverName, McpSetupCommands.copilotEntry(url(), token));
 	}
 
 	private void acceptLoop(ServerSocket s) {
@@ -171,6 +242,10 @@ public final class McpServer implements AutoCloseable {
 			Request req;
 			try {
 				req = read(in, this::authorized);
+			} catch (Forbidden e) {
+				Log.warn("mcp", "Bella's MCP server refused a request from a web page or a foreign host name");
+				write(out, 403, "Forbidden", null, null);
+				return;
 			} catch (Unauthorized e) {
 				Log.warn("mcp", "Bella's MCP server refused a request without the right token");
 				write(out, 401, "Unauthorized", null, null);
@@ -201,7 +276,46 @@ public final class McpServer implements AutoCloseable {
 		}
 	}
 
-	private static Request read(InputStream in, java.util.function.Predicate<String> authorized) throws IOException {
+	/** Thrown for a request a web page could have sent (DNS rebinding); its body is not read. */
+	private static final class Forbidden extends IOException {
+		private static final long serialVersionUID = 1L;
+	}
+
+	/**
+	 * Whether {@code Host} and {@code Origin} name the loopback interface:
+	 * the CLIs send no {@code Origin}, a browser always does.
+	 */
+	static boolean local(Map<String, String> headers) {
+		String host = headers.get("host");
+		if (host != null && !loopbackName(host)) {
+			return false;
+		}
+		String origin = headers.get("origin");
+		if (origin == null) {
+			return true;
+		}
+		int scheme = origin.indexOf("://");
+		return scheme > 0 && (origin.startsWith("http://") || origin.startsWith("https://"))
+				&& loopbackName(origin.substring(scheme + 3));
+	}
+
+	/** {@code 127.0.0.1}, {@code localhost} or {@code [::1]}, with an optional port. */
+	private static boolean loopbackName(String hostAndPort) {
+		String h = hostAndPort.trim().toLowerCase(Locale.ROOT);
+		if (h.startsWith("[::1]")) {
+			h = h.substring(5);
+		} else {
+			int colon = h.indexOf(':');
+			String name = colon < 0 ? h : h.substring(0, colon);
+			if (!name.equals("127.0.0.1") && !name.equals("localhost")) {
+				return false;
+			}
+			h = colon < 0 ? "" : h.substring(colon);
+		}
+		return h.isEmpty() || h.matches(":\\d{1,5}/?");
+	}
+
+	private static Request read(InputStream in, Predicate<String> authorized) throws IOException {
 		String requestLine = line(in);
 		if (requestLine == null || requestLine.isEmpty()) {
 			return null;
@@ -228,6 +342,9 @@ public final class McpServer implements AutoCloseable {
 			} catch (NumberFormatException e) {
 				throw new IOException("bad content-length");
 			}
+		}
+		if (!local(headers)) {
+			throw new Forbidden();
 		}
 		if (!authorized.test(headers.get("authorization"))) {
 			throw new Unauthorized(length);
@@ -266,11 +383,101 @@ public final class McpServer implements AutoCloseable {
 			write(out, 404, "Not Found", null, null);
 			return;
 		}
+		String sessionId = req.headers().get(SESSION_HEADER.toLowerCase(Locale.ROOT));
+		Session session = sessionId == null ? anonymous : session(sessionId);
+		if (session == null) {
+			// unknown or dropped: the client starts a new session with initialize
+			write(out, 404, "Not Found", null, error(null, -32001, "Session not found"));
+			return;
+		}
 		switch (req.method()) {
-		case "POST" -> handlePost(req, out);
-		case "DELETE" -> write(out, 200, "OK", null, null);
+		case "POST" -> handlePost(req, session, out);
+		case "DELETE" -> {
+			if (sessionId != null) {
+				synchronized (sessions) {
+					close(sessions.remove(sessionId));
+				}
+			}
+			write(out, 200, "OK", null, null);
+		}
 		default -> write(out, 405, "Method Not Allowed", Map.of("Allow", "POST, DELETE"), null);
 		}
+	}
+
+	private Session session(String id) {
+		synchronized (sessions) {
+			return sessions.get(id);
+		}
+	}
+
+	/**
+	 * A new session for a client that sent {@code initialize}. It inherits the
+	 * late results not yet reported to earlier sessions of the same client:
+	 * those that ended are moved, those still open are copied, since a client
+	 * that reconnects often never ends its old session.
+	 */
+	private Session openSession(String clientName) {
+		Session created = new Session(newToken(), clientName);
+		synchronized (sessions) {
+			while (sessions.size() >= MAX_SESSIONS) {
+				var oldest = sessions.values().iterator();
+				Session dropped = oldest.next();
+				oldest.remove();
+				close(dropped);
+			}
+			synchronized (orphaned) {
+				List<String> left = orphaned.remove(orphanKey(clientName));
+				if (left != null) {
+					created.late.addAll(left);
+				}
+			}
+			if (clientName != null) {
+				for (Session other : sessions.values()) {
+					if (clientName.equals(other.clientName)) {
+						synchronized (other.late) {
+							created.late.addAll(other.late);
+						}
+					}
+				}
+			}
+			sessions.put(created.id, created);
+		}
+		return created;
+	}
+
+	/** Marks the session ended; its unreported late results wait for the client's next session. */
+	private void close(Session session) {
+		if (session == null) {
+			return;
+		}
+		synchronized (session.late) {
+			session.closed = true;
+			if (!session.late.isEmpty()) {
+				orphan(session.clientName, session.late);
+				session.late.clear();
+			}
+		}
+	}
+
+	private void orphan(String clientName, List<String> notes) {
+		synchronized (orphaned) {
+			orphaned.computeIfAbsent(orphanKey(clientName), k -> new ArrayList<>()).addAll(notes);
+		}
+	}
+
+	private static String orphanKey(String clientName) {
+		return clientName == null ? "" : clientName;
+	}
+
+	/** Adds a late result to the session, or, if it ended meanwhile, to its client's next one. */
+	private void addLate(Session session, String note) {
+		synchronized (session.late) {
+			if (!session.closed) {
+				session.late.add(note);
+				return;
+			}
+		}
+		orphan(session.clientName, List.of(note));
 	}
 
 	private boolean authorized(String header) {
@@ -279,7 +486,7 @@ public final class McpServer implements AutoCloseable {
 				header.getBytes(StandardCharsets.UTF_8));
 	}
 
-	private void handlePost(Request req, OutputStream out) throws IOException {
+	private void handlePost(Request req, Session session, OutputStream out) throws IOException {
 		JsonElement payload;
 		try {
 			payload = Json.parseStrict(new String(req.body(), StandardCharsets.UTF_8));
@@ -289,16 +496,25 @@ public final class McpServer implements AutoCloseable {
 		}
 		if (payload.isJsonArray()) {
 			JsonArray responses = new JsonArray();
+			Session current = session;
+			Session opened = null;
 			for (JsonElement e : payload.getAsJsonArray()) {
-				JsonObject r = e.isJsonObject() ? dispatch(e.getAsJsonObject()) : error(null, -32600, "Invalid Request");
+				if (opened == null && e.isJsonObject() && "initialize".equals(Json.str(e.getAsJsonObject(), "method"))) {
+					// as for a single initialize; the rest of the batch already belongs to the new session
+					opened = openSession(clientName(Json.obj(e.getAsJsonObject(), "params")));
+					current = opened;
+				}
+				JsonObject r = e.isJsonObject() ? dispatch(e.getAsJsonObject(), current)
+						: error(null, -32600, "Invalid Request");
 				if (r != null) {
 					responses.add(r);
 				}
 			}
+			Map<String, String> header = opened == null ? null : Map.of(SESSION_HEADER, opened.id);
 			if (responses.isEmpty()) {
-				write(out, 202, "Accepted", null, null);
+				write(out, 202, "Accepted", header, null);
 			} else {
-				write(out, 200, "OK", null, responses);
+				write(out, 200, "OK", header, responses);
 			}
 			return;
 		}
@@ -306,7 +522,14 @@ public final class McpServer implements AutoCloseable {
 			write(out, 400, "Bad Request", null, error(null, -32600, "Invalid Request"));
 			return;
 		}
-		JsonObject response = dispatch(payload.getAsJsonObject());
+		JsonObject msg = payload.getAsJsonObject();
+		if ("initialize".equals(Json.str(msg, "method"))) {
+			Session opened = openSession(clientName(Json.obj(msg, "params")));
+			JsonObject response = dispatch(msg, opened);
+			write(out, 200, "OK", Map.of(SESSION_HEADER, opened.id), response);
+			return;
+		}
+		JsonObject response = dispatch(msg, session);
 		if (response == null) {
 			write(out, 202, "Accepted", null, null);
 		} else {
@@ -336,12 +559,16 @@ public final class McpServer implements AutoCloseable {
 
 	/** @return the response, or {@code null} for notifications */
 	JsonObject dispatch(JsonObject msg) {
+		return dispatch(msg, anonymous);
+	}
+
+	private JsonObject dispatch(JsonObject msg, Session session) {
 		JsonElement id = msg.get("id");
 		String method = Json.str(msg, "method");
 		JsonObject params = Json.obj(msg, "params");
 		if (id == null || id.isJsonNull()) {
 			if ("notifications/cancelled".equals(method)) {
-				cancelled(params);
+				cancelled(params, session);
 			}
 			return null; // other notifications, e.g. notifications/initialized
 		}
@@ -353,7 +580,7 @@ public final class McpServer implements AutoCloseable {
 		case "initialize" -> result(id, initialize(params));
 		case "ping" -> result(id, new JsonObject());
 		case "tools/list" -> result(id, listTools());
-		case "tools/call" -> result(id, callTool(id, params));
+		case "tools/call" -> result(id, callTool(id, params, session));
 		default -> error(id, -32601, "Method not found: " + method);
 		};
 	}
@@ -374,14 +601,22 @@ public final class McpServer implements AutoCloseable {
 		info.addProperty("name", "bella");
 		info.addProperty("version", version);
 		r.add("serverInfo", info);
-		r.addProperty("instructions",
-				"Tools of the Bella Eclipse plug-in. adt_* tools act on the SAP system through the developer's ADT logon.");
+		r.addProperty("instructions", instructions);
 		return r;
 	}
 
+	private static String clientName(JsonObject initializeParams) {
+		String name = Json.str(Json.obj(initializeParams, "clientInfo"), "name");
+		return name == null || name.isBlank() ? null : name.trim();
+	}
+
 	private JsonObject listTools() {
+		refresh.run();
 		JsonArray list = new JsonArray();
 		for (ToolSpec t : executor.registry().tools()) {
+			if (!offered.test(t)) {
+				continue;
+			}
 			JsonObject o = new JsonObject();
 			o.addProperty("name", t.name());
 			o.addProperty("description", t.description());
@@ -400,9 +635,9 @@ public final class McpServer implements AutoCloseable {
 	 * The caller stopped waiting for a request (timeout, interrupted turn): a
 	 * confirmation still open is closed and the call does not run.
 	 */
-	private void cancelled(JsonObject params) {
+	private void cancelled(JsonObject params, Session session) {
 		JsonElement requestId = params == null ? null : params.get("requestId");
-		CancelToken token = requestId == null ? null : running.get(requestId.toString());
+		CancelToken token = requestId == null ? null : running.get(session.key(requestId));
 		Log.warn("mcp", "Bella's MCP server: the client cancelled request " + requestId
 				+ (Json.str(params, "reason") == null ? "" : " (" + Json.str(params, "reason") + ")")
 				+ (token == null ? ", which is no longer running" : ""));
@@ -411,7 +646,7 @@ public final class McpServer implements AutoCloseable {
 		}
 	}
 
-	private JsonObject callTool(JsonElement id, JsonObject params) {
+	private JsonObject callTool(JsonElement id, JsonObject params, Session session) {
 		String name = Json.str(params, "name");
 		JsonObject args = Json.obj(params, "arguments");
 		if (args == null) {
@@ -419,29 +654,37 @@ public final class McpServer implements AutoCloseable {
 		}
 		String inputError = null;
 		ToolSpec spec = name == null ? null : executor.registry().find(name).orElse(null);
+		if (spec == null && name != null) {
+			refresh.run();
+			spec = executor.registry().find(name).orElse(null);
+		}
+		if (spec != null && !offered.test(spec)) {
+			return toolError("Unknown tool: " + name);
+		}
 		if (spec != null) {
 			inputError = SchemaCheck.validate(spec.inputSchema(), args);
 		}
 		ToolCall call = new ToolCall("mcp-" + System.nanoTime(), String.valueOf(name), args, Json.GSON.toJson(args),
 				inputError);
-		String key = id.toString();
+		String key = session.key(id);
 		CancelToken token = cancel.child();
 		running.put(key, token);
 		ToolResult r;
+		CALLER.set(session.clientName);
 		try {
 			r = executor.run(call, observer, token);
 		} finally {
+			CALLER.remove();
 			running.remove(key);
 		}
 		// taken before this call's own late result is added: that goes to the next call, not to the lost answer
-		String notes = lateNotes();
+		String notes = lateNotes(session);
 		if (token.isCancelled() && spec != null && spec.kind() != ToolSpec.Kind.READ
 				&& !ToolExecutor.NOT_RUN.equals(r.content())) {
 			String out = r.content() == null ? "" : r.content();
-			synchronized (late) {
-				late.add("- " + name + " " + Log.clip(Json.GSON.toJson(args), 300) + (r.isError() ? " failed: " : " ran: ")
-						+ (out.length() > LATE_RESULT_CHARS ? out.substring(0, LATE_RESULT_CHARS) + " …" : out));
-			}
+			addLate(session, "- " + name + " " + Log.clip(Json.GSON.toJson(args), 300)
+					+ (r.isError() ? " failed: " : " ran: ")
+					+ (out.length() > LATE_RESULT_CHARS ? out.substring(0, LATE_RESULT_CHARS) + " …" : out));
 		}
 		JsonArray content = new JsonArray();
 		if (notes != null) {
@@ -460,15 +703,27 @@ public final class McpServer implements AutoCloseable {
 		return result;
 	}
 
+	private static JsonObject toolError(String message) {
+		JsonArray content = new JsonArray();
+		JsonObject text = new JsonObject();
+		text.addProperty("type", "text");
+		text.addProperty("text", message);
+		content.add(text);
+		JsonObject result = new JsonObject();
+		result.add("content", content);
+		result.addProperty("isError", true);
+		return result;
+	}
+
 	/** Late results not yet reported, once; {@code null} if there are none. */
-	private String lateNotes() {
-		synchronized (late) {
-			if (late.isEmpty()) {
+	private static String lateNotes(Session session) {
+		synchronized (session.late) {
+			if (session.late.isEmpty()) {
 				return null;
 			}
 			String notes = "Bella: earlier tool calls you stopped waiting for (e.g. after a timeout) still ran to the "
-					+ "end. Check their outcome before repeating them:\n" + String.join("\n", late);
-			late.clear();
+					+ "end. Check their outcome before repeating them:\n" + String.join("\n", session.late);
+			session.late.clear();
 			return notes;
 		}
 	}

@@ -9,7 +9,7 @@ Bella brings Claude into the SAP ABAP Development Tools (ADT). You can use it wi
 - Generate code, rework a selection or implement a method, written **into the editor only**
 - Inline AI completion as ghost text
 
-Bella reaches the SAP system through your existing ADT logon. ARC-1 or any other MCP server can be added. The user interface is available in 14 languages.
+Bella reaches the SAP system through your existing ADT logon. ARC-1 or any other MCP server can be added, and Bella can in turn offer its SAP tools to Claude Code, the GitHub Copilot CLI, VS Code or Cursor on your computer. The user interface is available in 14 languages.
 
 <p align="center"><img src="docs/screenshots/diff-preview.png" width="760" alt="Bella shows a diff preview before it writes generated code into the ABAP editor"></p>
 
@@ -32,6 +32,7 @@ Bella reaches the SAP system through your existing ADT logon. ARC-1 or any other
 | <img src="bundles/de.kiliantaubmann.bella.ui/icons/tool.png"> | **SAP tools**: search, read (also DDIC tables, structures, data elements, domains, table types, function modules, message classes, classic DDIC views, lock objects, technical table settings, transactions, enhancement implementations, enhancement spots, knowledge transfer documents, authorization fields, feature toggles, BOR object types, business configuration objects and the newer CDS, RAP event and application objects), table contents, context of used objects, where-used, syntax check (also for unsaved code), ABAP Unit and ATC (for one object or a whole package), style check, write, create, activate, test OData and REST services | automatically in the chat |
 | <img src="bundles/de.kiliantaubmann.bella.ui/icons/bella.png"> | **Chat modes** from *Diff mode only* to *Automode*, and **Planning Mode** with accept, change or cancel (see below) | Drop-down and button below the chat input |
 | <img src="bundles/de.kiliantaubmann.bella.ui/icons/bella.png"> | **Questions with options**: when a decision is yours, Bella asks with a menu as Claude Code does; pick with the mouse, arrow keys or digits, or type your own answer | in the chat |
+| <img src="bundles/de.kiliantaubmann.bella.ui/icons/tool.png"> | **SAP tools for other programs**: Claude Code in a terminal, the Copilot CLI, VS Code or Cursor use Bella's SAP tools through your ADT logon, with confirmation in Eclipse; Bella suggests the console command including the token (see [Bella's tools in other programs](#bellas-tools-in-other-programs-mcp)) | *Preferences → Bella → MCP for other programs* |
 | <img src="bundles/de.kiliantaubmann.bella.ui/icons/history.png"> | **Chat history**: chats are saved; open an earlier one to read and continue it | *Chats ▾* below the chat input, toolbar of the chat view |
 
 <p align="center"><img src="docs/screenshots/context-menu.png" width="560" alt="Right-click in the ABAP editor: submenu Bella with its actions"></p>
@@ -131,7 +132,7 @@ Tables and structures are read as source on newer ABAP releases (7.52 and later)
 
 1. and 2. Bella reads the source from the ADT editor and writes suggestions only into its buffer.
 3. **Only Bella calls the model.** Prompt, code context and tool list go out; text and `tool_use` requests come back. With the Claude subscription or GitHub Copilot, the local Claude Code CLI or Copilot CLI makes this call for Bella.
-4. Optionally Bella runs tool requests through ARC-1 or another MCP server.
+4. Optionally Bella runs tool requests through ARC-1 or another MCP server. The other way round, if you switch it on, programs on your computer such as Claude Code call Bella's tools; their model then runs in that program, and the tools still run in Eclipse with your confirmation.
 5. Tools reach the SAP system in one of two ways:
    - **5a (default):** Bella's own `adt_*` tools use the ADT communication layer with the logon of your ABAP projects, including SSO. There is no second logon and no extra process.
    - **5b (optional):** ARC-1 talks to the SAP system and adds audit, rate limits and a package allowlist.
@@ -156,7 +157,7 @@ The chat mode can tighten or loosen this (see *Chat modes*); refusals stay refus
 Ids the model passes for a short dump, a trace or a gateway error are checked before they go into an ADT URL: decoded once, they may not contain dot segments, a query, a fragment, a backslash or control characters (dumps and traces not even a slash), and they are encoded again as a whole. No ADT request leaves Bella with a `.` or `..` path segment, also percent-encoded (as ARC-1 since GHSA-r7hv-jxhp-8xh8).
 
 - Add your own rules under *Preferences → Bella → SAP-Tools & ARC-1*, one per line as `pattern=AUTO|CONFIRM|ASK|DENY`; `ASK` asks even in Automode, and `tool:action=…` matches only one action of a multi-purpose tool (e.g. `mcp_arc1_SAPTransport:create=ASK`). Rules that still name tools Bella has merged, also through a wildcard such as `adt_short_dump*`, keep their effect on exactly the calls they covered: `adt_short_dumps` applies to `adt_diagnose 'short_dumps'`, `adt_where_used` to `adt_navigate 'references'`, `adt_transport_info` to `adt_transports 'for_object'`, `adt_list_transports` to `adt_transports` 'list', 'layers' and 'targets', `adt_settings_write` to `adt_format_settings`.
-- **Development package**: a chat works in one package. With an object from the editor in the chat it is the package of the first such object, unless you named a package before (then that one stays and the editor object is only context); switching to another include or class later keeps package and request, and changes to objects of other packages are refused. Without an editor object Bella asks you which package to develop in and records your answer with `adt_dev_package` (you confirm it, also in Automode). Customer objects (Z*, Y*) of other packages are ignored: the search lists their names only as taken, `adt_context` and the class hierarchy and where-used list of `adt_navigate` leave them out, and changing them is refused, as is any write before the package is known. Before Bella reads one of them (also as a table in a `SELECT` of `adt_table_contents`, or a whole package), it asks you: if you allow it, customer objects of that package can be read for the rest of the chat and also show up in search, context and navigation; Bella still never changes them. The permission covers reading and ATC, not ABAP Unit: unit tests run code and stay in the development package. It holds for that package only; a subpackage is asked for on its own, and a package run with `include_subpackages` names the packages it left out. The source search covers an allowed package when you name it in `package`. If you decline, Bella does not ask again for that package in this chat and tells the model so. A question that could not be shown (e.g. the chat view was closing) counts as not asked. The editor actions leave such objects out of the definitions they load, too; if the package of the edited object cannot be read, they load the definitions without this filter.
+- **Development package**: a chat works in one package. The bar above the chat shows the SAP system the chat works in, next to package and transport request. Only your own open workbench requests can be chosen there or recorded with `adt_dev_package`; customizing requests are refused. With an object from the editor in the chat it is the package of the first such object, unless you named a package before (then that one stays and the editor object is only context); switching to another include or class later keeps package and request, and changes to objects of other packages are refused. Without an editor object Bella asks you which package to develop in and records your answer with `adt_dev_package` (you confirm it, also in Automode). Customer objects (Z*, Y*) of other packages are ignored: the search lists their names only as taken, `adt_context` and the class hierarchy and where-used list of `adt_navigate` leave them out, and changing them is refused, as is any write before the package is known. Before Bella reads one of them (also as a table in a `SELECT` of `adt_table_contents`, or a whole package), it asks you: if you allow it, customer objects of that package can be read for the rest of the chat and also show up in search, context and navigation; Bella still never changes them. The permission covers reading and ATC, not ABAP Unit: unit tests run code and stay in the development package. It holds for that package only; a subpackage is asked for on its own, and a package run with `include_subpackages` names the packages it left out. The source search covers an allowed package when you name it in `package`. If you decline, Bella does not ask again for that package in this chat and tells the model so. A question that could not be shown (e.g. the chat view was closing) counts as not asked. The editor actions leave such objects out of the definitions they load, too; if the package of the edited object cannot be read, they load the definitions without this filter.
 - **Chat input**: spans the whole view, with *Send*, *Stop*, *Planning Mode* and *New chat* in one row below it (two rows in a narrow view).
 - **New chat** (button next to *Planning Mode*, also in the view's toolbar): starts over; the model forgets the conversation, a running answer stops, package and transport request are reset. The chat before is kept in the chat history.
 - **Chat history** (*Chats ▾* below the input, or the clock in the view's toolbar): the last chats with their age, and *All chats…* to filter, open or delete them. An opened chat shows what you saw (answers, tool calls, answered questions, code blocks with their buttons) and goes on where it stopped: with an API key or an OpenAI-compatible endpoint and the same model Bella takes the conversation over as it was; otherwise (Claude subscription, GitHub Copilot, another model) the next message carries the conversation so far as text. Package and transport request of the chat are set again with the usual checks, and its chat mode unless it writes without asking. Chats are saved in `<workspace>/.metadata/.plugins/de.kiliantaubmann.bella.ui/chats/`; *Preferences → Bella* switches the history off and sets how many chats are kept (default 50).
@@ -288,6 +289,41 @@ Under *Preferences → Bella → Project conventions* you describe your project 
 
 The parameters of ATC check variants (e.g. a naming check) cannot be read through ADT, so they cannot be imported; findings of such a check are fixed with *Check with ATC and fix…*.
 
+### Bella's tools in other programs (MCP)
+
+Bella can offer its SAP tools to other programs on your computer, e.g. Claude Code in a terminal, the GitHub Copilot CLI, VS Code or Cursor. They then work through your ADT logon in Eclipse, under the same rules as Bella's chat.
+
+1. *Preferences → Bella → MCP for other programs*: tick *Offer Bella's tools to other programs (MCP)*, keep or change the port (default 47011) and choose the mode, then *Apply*. A changed port is also saved when you copy a command or write the Copilot configuration, so the server listens where the program will call. The status shows the address, e.g. `http://127.0.0.1:47011/mcp`.
+2. Choose your shell (bash/zsh, PowerShell, cmd) and copy the suggested command. It contains the token:
+   - **Claude Code**: `claude mcp add-json --scope user bella-adt '{"type":"http","url":"http://127.0.0.1:47011/mcp","headers":{"Authorization":"Bearer …"},"timeout":1800000}'` registers the server for all your projects; in PowerShell and cmd the JSON goes in through standard input. The timeout lets a call wait for your confirmation in Eclipse.
+   - **GitHub Copilot CLI**: `copilot --additional-mcp-config @<file>` starts Copilot with the server; Bella writes the file, readable only by you, when you copy the command, so the token stays out of your shell history. *Add to Copilot configuration* instead enters it in `~/.copilot/mcp-config.json` (or `$COPILOT_HOME`), keeping your other servers and making the file readable only by you, so a plain `copilot` has it.
+   - **Other programs**: *Copy JSON* gives the `mcpServers` entry for VS Code, Cursor and others.
+3. Eclipse must be running and logged on to the SAP system while you use it.
+
+What applies:
+
+- **Only this computer, only with the token.** The server listens on `127.0.0.1` only and refuses requests without the token and requests a web page could send (a foreign `Origin` or `Host`, e.g. DNS rebinding). The token is kept in Eclipse's secure storage (if that fails, the status says so and the token holds until Eclipse restarts); *New token* replaces it, and programs set up with the old one are refused until you run the new command. The server is off by default.
+- **Bella's own tools only**: the SAP tools (`adt_*`), the style check and the debugger. Not `ask_user` (it belongs to the chat) and not the tools of MCP servers Bella itself uses, such as ARC-1.
+- **Mode**: *Read only* (as Planning Mode), *Diff mode only*, *Ask before changes* (default) or *Read data without asking*. Modes that change something without asking (*Write and activate*, Automode) are not offered to other programs.
+- **Confirmation in Eclipse**: every change asks in Eclipse, also where your tool policy lets the chat run it without asking (`AUTO` rules, e.g. for `adt_edit_code`). The dialog names the program that called (*Claude Code wants to change something in the SAP system through Bella*); with several programs connected at once, each one keeps its own name. Switch to Eclipse when the terminal waits. Your `DENY` and `ASK` rules apply, and so do Bella's default `ASK` rules, e.g. for setting the package with `adt_dev_package`, even where your own rule allows a tool. Objects open in an editor are only changed in the editor, and that also asks first. If Eclipse has no window to ask in, the program is told that nobody was asked, not that you declined.
+- **Package and transport request of the chat**: other programs work in the development package and request shown above Bella's chat. Choose them there before you let another program write; otherwise it is asked to name a package, which Bella records only after your confirmation in Eclipse. If a program sets them with `adt_dev_package`, the chat shows the change. Reading customer objects of other packages needs the chat view to be open, because Bella asks there.
+
+A first try in Claude Code: start `claude` in any folder, check with `/mcp` that `bella-adt` is connected, then ask e.g. *Read class CL_ABAP_CHAR_UTILITIES with bella-adt and explain its constants.*
+
+If something does not work:
+
+| Symptom | Cause and remedy |
+|---|---|
+| The program cannot connect (connection refused) | Eclipse is not running, or the server is switched off. The status on the preference page says which. |
+| `401 Unauthorized` | The token was renewed. Copy the command again and run it. |
+| Status *Could not start on port 47011* | Another program uses the port. Choose another one, *Apply*, and run the copied command again. |
+| A call waits and nothing happens | The confirmation dialog is open in Eclipse, possibly behind other windows. Claude Code and Copilot wait up to 30 minutes. |
+| No `adt_*` tools, only style check and debugger | The feature *Bella ADT integration* is not installed. |
+| The tools answer that no system is logged on | Log on to the ABAP project in Eclipse; Bella never logs on itself. |
+| Eclipse asks for a secure storage password | Eclipse encrypts the token like your API keys; depending on the system it asks once for the master password of its secure storage. |
+
+To remove it: switch it off in Eclipse; in Claude Code `claude mcp remove --scope user bella-adt`; for Copilot delete the `bella-adt` entry in `~/.copilot/mcp-config.json` (only if you added it there).
+
 ### Connecting ARC-1 (optional)
 
 Under *Preferences → Bella → SAP-Tools & ARC-1 → Add…*:
@@ -295,7 +331,7 @@ Under *Preferences → Bella → SAP-Tools & ARC-1 → Add…*:
 - **HTTP**: URL of the ARC-1 server, e.g. locally `http://localhost:3000/mcp` or a BTP instance, optionally with a bearer token.
 - **stdio**: Bella starts ARC-1 itself, e.g. with `npx -y arc-1@latest`. Configure the SAP connection as described in the [ARC-1 documentation](https://github.com/arc-mcp/arc-1).
 
-Bella does not start an HTTP server itself. If the server is not reachable, the chat shows this once with the URL, and **Test** shows the same message. When the server comes back, or after it was restarted, Bella reconnects on the next question.
+Bella does not start ARC-1's HTTP server itself. If the server is not reachable, the chat shows this once with the URL, and **Test** shows the same message. When the server comes back, or after it was restarted, Bella reconnects on the next question.
 
 **Test** lists the tools a server offers. When two tools offer the same capability (e.g. reading source code), Bella's ADT tools win by default. You can prefer ARC-1 instead, e.g. when governance should run centrally through ARC-1.
 
@@ -325,6 +361,7 @@ When something does not work, switch on the log under *Preferences → Bella →
 - The selected model provider receives your question, source excerpts from the editor and tool results. With Ollama everything stays local.
 - API keys and tokens are kept in Eclipse secure storage, not in plain-text preferences.
 - Bella never opens an SAP logon itself. Tools only use projects that are already logged on.
+- Bella opens no network port unless you switch on *MCP for other programs*. Then it listens on `127.0.0.1` only, with a token, and other programs see the tool results, including source code and, after your confirmation, table contents.
 - Writing tools ask first, releasing transports is blocked, and open objects are only changed in the editor.
 - The log file is off by default and never contains keys or tokens; with details on it contains source code.
 - The chat history stays in the workspace and contains your messages, the answers and shortened tool calls, so also source code. Results of table contents, service answers and debugger values are not stored. Switch it off under *Preferences → Bella*, or delete chats in *All chats…*.
@@ -344,15 +381,22 @@ python3 releng/i18n/generate.py   # generate translations from releng/i18n/*.py
 
 `-Padt` downloads ADT from SAP's update site; SAP's license terms for these downloads (SAP Developer License Agreement) apply to whoever runs the build. The ADT bundles are only used to compile against and are not part of Bella's update site.
 
-**Release:** raise the version in all `pom.xml`, `MANIFEST.MF` and `feature.xml` files and in `BellaPlugin.VERSION` (e.g. with `./mvnw org.eclipse.tycho:tycho-versions-plugin:set-version -DnewVersion=0.3.0-SNAPSHOT`) and commit. Then push a tag `v0.3.0`, or enter the version `0.3.0` under *Actions → Release → Run workflow*. The `release.yml` workflow builds everything including the ADT integration, runs the tests and attaches `bella-update-site-v0.3.0.zip` to a GitHub release. When the repository variable `PAGES_ENABLED` is `true`, it then publishes the same update site on GitHub Pages (`pages.yml`, address from the variable `UPDATE_SITE_URL`); for a release from a pushed tag it starts `pages.yml` on `main`, because the `github-pages` environment does not accept deployments from tags. *Actions → Update site → Run workflow* publishes an existing release again.
+**Release:** every change goes through the branch `test` before it reaches `main`.
+
+1. **Test build:** push the commit to `test`. `test-build.yml` builds it with the ADT integration, runs the tests and replaces the pre-release `test-build` (`bella-update-site-test.zip`), which can be installed like a release for trying it out. It is never offered as an update.
+2. **New version:** to release, raise the version in one commit: the root `pom.xml`, the `pom.xml` and `MANIFEST.MF`/`feature.xml` of every bundle, feature and test bundle, the update site's `pom.xml` and `BellaPlugin.VERSION` (e.g. with `./mvnw org.eclipse.tycho:tycho-versions-plugin:set-version -DnewVersion=0.3.0-SNAPSHOT`, then `BellaPlugin.VERSION` by hand). That commit also goes through `test` first.
+3. **Release:** once the test build of exactly this commit is green, push the same commit to `main`. `release.yml` runs on every push to `main`: if the version in `pom.xml` has no tag yet, it checks that the commit passed the test build, builds, tags `v<version>` itself and attaches `bella-update-site-v<version>.zip` to a GitHub release. A push to `main` without a new version releases nothing. Without a green test build of the commit the release stops.
+4. **Update site:** when the repository variable `PAGES_ENABLED` is `true`, the release publishes the same update site on GitHub Pages (`pages.yml`, address from the variable `UPDATE_SITE_URL`).
+
+*Actions → Release → Run workflow* (on `main` only, with the version as in `pom.xml`) releases again by hand, e.g. after a failed run; pushing a tag `v<version>` works too, and `pages.yml` is then started on `main`, because the `github-pages` environment does not accept deployments from tags. *Actions → Update site → Run workflow* publishes an existing release again.
 
 | Module | Contents |
 |---|---|
 | `bundles/de.kiliantaubmann.bella.core` | no UI and no ADT: Anthropic and OpenAI-compatible providers (streaming, tool use, prompt caching), Claude Code integration (CLI, `stream-json`, local MCP server), GitHub Copilot integration (Copilot CLI, Agent Client Protocol), tool registry and policy, MCP client (HTTP and stdio), chat tool loop, ABAP scanner, reference finder and style check, prompts, ADT REST client, `adt_*` tools and the context builder |
 | `bundles/de.kiliantaubmann.bella.ui` | chat view, context menu, diff preview, router, ghost text, preferences, icons, translations |
 | `bundles/de.kiliantaubmann.bella.adt` | the only dependency on the ADT SDK: projects, logon and REST transport as an OSGi service |
-| `tests/…core.tests` | unit tests for providers, MCP client and server, Claude Code and Copilot sessions (with simulated CLIs), tool loop, ABAP scanner, reference finder, style check, ADT client and context (with a simulated ADT backend), logging and redaction, translations |
-| `tests/…ui.tests` | workbench smoke test: commands, chat, preferences (provider drop-down, subscription and Copilot hints), `Ctrl+↑` without key conflict, menus in Bella's language, writing into the editor without saving, style check in the diff preview, log file on/off, router, language switch |
+| `tests/…core.tests` | unit tests for providers, MCP client and server (also opened for other programs, with the console commands), Claude Code and Copilot sessions (with simulated CLIs), tool loop, ABAP scanner, reference finder, style check, ADT client and context (with a simulated ADT backend), logging and redaction, translations |
+| `tests/…ui.tests` | workbench smoke test: commands, chat, preferences (provider drop-down, subscription and Copilot hints), `Ctrl+↑` without key conflict, menus in Bella's language, writing into the editor without saving, style check in the diff preview, log file on/off, router, language switch, MCP server for other programs |
 
 The Claude integration deliberately uses `java.net.http` instead of the Anthropic Java SDK. This keeps the OSGi bundle free of OkHttp, Kotlin and Jackson.
 
@@ -368,6 +412,7 @@ The Claude integration deliberately uses `java.net.http` instead of the Anthropi
 - If ADT itself uses `Ctrl+↑` in the ABAP editor, *Preferences → General → Keys* shows a conflict. Change the shortcut there.
 - When the chat view is dragged to another place (e.g. the right side) or detached, Eclipse moves its embedded browser, which some browser engines no longer draw afterwards. Bella then replaces the browser and shows the chat again; the scroll position and expanded details are not kept.
 - Command names in *Keys* and *Quick Access* still follow the operating system language; Eclipse resolves them before Bella starts.
+- **MCP for other programs** was tested with Bella's own MCP client and a workbench test; the console commands follow the documented options of `claude mcp add-json` and the `--additional-mcp-config` option Bella already uses for Copilot, but have not yet been run against the real CLIs in every shell. Please report commands that fail, especially in PowerShell and cmd.
 - All translations except German and English were machine-generated. Corrections are welcome.
 
 ## License, disclaimer and trademarks

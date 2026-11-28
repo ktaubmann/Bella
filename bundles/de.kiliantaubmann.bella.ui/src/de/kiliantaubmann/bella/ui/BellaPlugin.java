@@ -57,6 +57,7 @@ import de.kiliantaubmann.bella.core.util.HttpTransport;
 import de.kiliantaubmann.bella.core.util.Log;
 import de.kiliantaubmann.bella.ui.internal.LogFile;
 import de.kiliantaubmann.bella.ui.debug.EclipseDebugBackend;
+import de.kiliantaubmann.bella.ui.internal.ExternalMcp;
 import de.kiliantaubmann.bella.ui.prefs.McpServerConfig;
 import de.kiliantaubmann.bella.ui.prefs.Prefs;
 import de.kiliantaubmann.bella.ui.prefs.SecureStore;
@@ -82,6 +83,7 @@ public class BellaPlugin extends AbstractUIPlugin {
 	private final Masker masker = new Masker(this::maskSettings);
 	private volatile List<AdtSystem> maskSystems = List.of();
 	private volatile long maskSystemsAt;
+	private ExternalMcp externalMcp;
 
 	public static BellaPlugin getDefault() {
 		return plugin;
@@ -124,6 +126,11 @@ public class BellaPlugin extends AbstractUIPlugin {
 				configureLog();
 			} else if (Prefs.MCP_SERVERS.equals(e.getProperty())) {
 				reconnectMcpServers();
+			} else if (Prefs.MCP_EXTERNAL_ENABLED.equals(e.getProperty())
+					|| Prefs.MCP_EXTERNAL_PORT.equals(e.getProperty())) {
+				if (externalMcp != null) {
+					externalMcp.apply();
+				}
 			} else if (Prefs.UI_LANGUAGE.equals(e.getProperty())) {
 				Messages.reload();
 				refreshLabels();
@@ -133,11 +140,26 @@ public class BellaPlugin extends AbstractUIPlugin {
 			}
 		});
 		reconnectMcpServers();
+		externalMcp = new ExternalMcp(getPreferenceStore(), ExternalMcp.TokenStore.SECURE, BellaPlugin::onUiThread,
+				tools, this::policy,
+				getStateLocation().toFile().toPath(), VERSION);
+		// not in start(): reading the token may open secure storage, whose master password prompt would hold
+		// up Eclipse's start
+		ExternalMcp started = externalMcp;
+		org.eclipse.core.runtime.jobs.Job job = org.eclipse.core.runtime.jobs.Job
+				.create("Bella: MCP server for other programs", monitor -> {
+					started.apply();
+				});
+		job.setSystem(true);
+		job.schedule();
 	}
 
 	@Override
 	public void stop(BundleContext context) throws Exception {
 		Log.info("bella", "Bella stops");
+		if (externalMcp != null) {
+			externalMcp.close();
+		}
 		closeMcpServers();
 		if (adtTracker != null) {
 			adtTracker.close();
@@ -532,6 +554,35 @@ public class BellaPlugin extends AbstractUIPlugin {
 
 	public AdtBackend adt() {
 		return adtTracker == null ? null : adtTracker.getService();
+	}
+
+	/** Bella's MCP server for other programs on this machine. */
+	/**
+	 * Runs the task on the UI thread and waits for it; on the calling thread when
+	 * that is the UI thread or the workbench is not running.
+	 */
+	private static <T> T onUiThread(java.util.function.Supplier<T> task) {
+		if (!org.eclipse.ui.PlatformUI.isWorkbenchRunning()
+				|| org.eclipse.swt.widgets.Display.getCurrent() != null) {
+			return task.get();
+		}
+		java.util.concurrent.atomic.AtomicReference<T> result = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<RuntimeException> failure = new java.util.concurrent.atomic.AtomicReference<>();
+		org.eclipse.ui.PlatformUI.getWorkbench().getDisplay().syncExec(() -> {
+			try {
+				result.set(task.get());
+			} catch (RuntimeException e) {
+				failure.set(e);
+			}
+		});
+		if (failure.get() != null) {
+			throw failure.get();
+		}
+		return result.get();
+	}
+
+	public ExternalMcp externalMcp() {
+		return externalMcp;
 	}
 
 	/** Development package and transport request of the chat, which the SAP tools keep to. */
