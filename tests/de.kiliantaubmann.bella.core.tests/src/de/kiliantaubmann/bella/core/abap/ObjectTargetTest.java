@@ -49,6 +49,7 @@ class ObjectTargetTest {
 		assertTrue(ObjectTarget.isSourceWrite(write, Json.parseObject("{\"name\":\"ZX\",\"source\":\"x\"}")));
 		assertFalse(ObjectTarget.isSourceWrite(write, Json.parseObject("{\"action\":\"delete\",\"name\":\"ZX\",\"source\":\"\"}")));
 		assertFalse(ObjectTarget.isSourceWrite(write, Json.parseObject("{\"name\":\"ZX\"}")));
+		assertTrue(ObjectTarget.isSourceWrite(write, Json.parseObject("{\"name\":\"ZX\",\"old_text\":\"a\",\"new_text\":\"b\"}")));
 	}
 
 	@Test

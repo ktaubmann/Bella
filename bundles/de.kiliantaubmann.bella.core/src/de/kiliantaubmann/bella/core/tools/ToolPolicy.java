@@ -101,6 +101,8 @@ public final class ToolPolicy {
 			new Rule("mcp_*SAPManage:delete_package", Decision.ASK),
 			new Rule("adt_write_source", Decision.CONFIRM),
 			new Rule("adt_create_object", Decision.CONFIRM),
+			// SAP's generator creates a whole RAP stack in one call
+			new Rule("adt_rap:generate_service", Decision.CONFIRM),
 			new Rule("adt_activate", Decision.CONFIRM),
 			new Rule("adt_write_text_elements", Decision.CONFIRM),
 			// table contents leave the system for the model provider: ask first

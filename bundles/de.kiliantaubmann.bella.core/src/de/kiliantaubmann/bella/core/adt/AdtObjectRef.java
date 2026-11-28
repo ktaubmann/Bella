@@ -49,6 +49,9 @@ public record AdtObjectRef(String uri, String name, String type, String packageN
 		if (sdo != null) {
 			return AdtServerDriven.uri(sdo, name);
 		}
+		if (AdtApiCatalog.type(full) != null) {
+			return AdtApiCatalog.uri(AdtApiCatalog.type(full), name);
+		}
 		String vit = switch (full.indexOf('/') > 0 ? full.substring(0, full.indexOf('/')) : full) {
 		// classic DDIC views and transactions only answer on the generic workbench endpoint (as in ARC-1)
 		case "VIEW" -> "viewdv";

@@ -957,7 +957,30 @@ public final class AdtClient {
 	 */
 	public static String writeSource(AdtTransport.Session session, String objectUri, String include, String source,
 			String transport, CancelToken cancel) throws IOException {
+		return writeSource(session, objectUri, include, source, transport, null, cancel);
+	}
+
+	/**
+	 * Like {@link #writeSource(AdtTransport.Session, String, String, String, String, CancelToken)},
+	 * but with {@code expected} the source is read again under the lock and
+	 * the write refused if it is no longer that text, so a change made since
+	 * it was read is not overwritten (as ARC-1's {@code expectedSourceHash}).
+	 */
+	public static String writeSource(AdtTransport.Session session, String objectUri, String include, String source,
+			String transport, String expected, CancelToken cancel) throws IOException {
 		return withLock(session, objectUri, transport, cancel, (handle, tr) -> {
+			if (expected != null) {
+				AdtResponse now = exchange(session, AdtRequest.get(AdtObjectRef.sourceUri(objectUri, include),
+						"text/plain"), cancel);
+				if (!now.ok()) {
+					throw new AdtException(now.status(), "Could not read the source again under the lock: "
+							+ AdtErrors.message(now));
+				}
+				if (!expected.equals(now.body())) {
+					throw new AdtException(409, "Not saved: the source changed since it was read. Read it again and "
+							+ "prepare the change on the current text.");
+				}
+			}
 			StringBuilder path = new StringBuilder(AdtObjectRef.sourceUri(objectUri, include)).append("?lockHandle=")
 					.append(enc(handle));
 			if (!tr.isBlank()) {

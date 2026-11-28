@@ -80,6 +80,69 @@ final class AdtManage {
 		return id;
 	}
 
+	/**
+	 * Creates a customizing request (type W) through the Transport Organizer's
+	 * {@code newrequest} action, with an optional target; an empty target
+	 * makes a local request. The type is read back, because a system that
+	 * ignores it would leave a workbench request (as ARC-1; 7.50 has no such
+	 * action).
+	 *
+	 * @return what was created, without a final period
+	 */
+	static String createCustomizingRequest(AdtClient c, String description, String pkg, String layer, String target,
+			CancelToken cancel) throws IOException {
+		if (description == null || description.isBlank()) {
+			throw new AdtException(400, "Give 'description' for the new transport request.");
+		}
+		if (pkg != null && !pkg.isBlank() || layer != null && !layer.isBlank()) {
+			throw new AdtException(400, "'package' and 'transport_layer' apply to workbench requests only; a customizing "
+					+ "request takes 'target' for its destination.");
+		}
+		String tgt = target == null ? "" : target.trim().toUpperCase(Locale.ROOT);
+		String body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tm:root xmlns:tm=\"" + TM
+				+ "\" tm:useraction=\"newrequest\">\n  <tm:request tm:desc=\"" + AdtXml.escape(description)
+				+ "\" tm:type=\"W\" tm:target=\"" + AdtXml.escape(tgt)
+				+ "\" tm:cts_project=\"\">\n    <tm:task/>\n  </tm:request>\n</tm:root>";
+		AdtResponse r = c.exchange(AdtRequest.post("/sap/bc/adt/cts/transportrequests", ORGANIZER, body, "text/plain"),
+				cancel);
+		if (r.status() == 400 || r.status() == 404 || r.status() == 405 || r.status() == 501) {
+			throw new AdtException(r.status(), "This system cannot create customizing requests through ADT; create it in "
+					+ "SE09/SE10. SAP: " + AdtErrors.message(r));
+		}
+		if (!r.ok()) {
+			throw new AdtException(r.status(), "Could not create the transport request: " + AdtErrors.message(r));
+		}
+		String number = "";
+		String type = "";
+		String returnedTarget = tgt;
+		int tasks = -1;
+		for (Element e : AdtXml.elements(AdtXml.parse(r.body()), "request")) {
+			if (!AdtXml.attr(e, "number").isBlank()) {
+				number = AdtXml.attr(e, "number");
+				type = AdtXml.attr(e, "type");
+				returnedTarget = AdtXml.attr(e, "target").isBlank() ? tgt : AdtXml.attr(e, "target");
+				tasks = AdtXml.elements(e, "task").size();
+				break;
+			}
+		}
+		if (number.isBlank()) {
+			throw new AdtException(502, "SAP did not return the number of the new transport request; check the "
+					+ "Transport Organizer before creating another one.");
+		}
+		if (type.isBlank()) {
+			type = c.transport(number, cancel).map(AdtTransportRequest::type).orElse("");
+		}
+		if (!type.equals("W")) {
+			throw new AdtException(502, type.isBlank()
+					? "SAP created transport request " + number + ", but its type could not be checked; look at it in "
+							+ "SE09 before using it for customizing."
+					: "SAP created transport request " + number + " with type " + type + " instead of W (customizing); "
+							+ "delete it if it is not wanted.");
+		}
+		return "Created customizing request " + number + (returnedTarget.isBlank() ? " (local: no transport target)"
+				: " with transport target " + returnedTarget) + (tasks == 0 ? ", without a task" : "");
+	}
+
 	/** Gives a request (and with {@code withTasks} its open tasks) to another owner. */
 	static void reassign(AdtClient c, String requestId, String owner, boolean withTasks, CancelToken cancel)
 			throws IOException {

@@ -34,11 +34,14 @@ final class AdtServerDriven {
 
 	/**
 	 * One type: its collection, the {@code adtcore:type} of a create, the
-	 * metadata media type, the root element with its namespace, and whether
-	 * the source is AFF JSON (else CDS text; the wrong one answers 415).
+	 * metadata media type, the root element with its namespace, whether the
+	 * source is AFF JSON (else CDS text; the wrong one answers 415), whether
+	 * the name goes into the URI in lower case, and whether a source is
+	 * checked against SAP's schema first, because SAP drops what it does not
+	 * accept without an error (maintenance objects, as ARC-1).
 	 */
 	record Type(String code, String collection, String label, String createType, String metadataType, String root,
-			boolean json, boolean readOnly) {
+			boolean json, boolean lowerCase, boolean schemaCheck) {
 
 		String rootName() {
 			return root.substring(0, root.indexOf(' '));
@@ -71,15 +74,18 @@ final class AdtServerDriven {
 				true);
 		add("SAJT", "/sap/bc/adt/applicationjob/templates", "application job template", "SAJT", BLUES_V2, BLUE,
 				true);
+		// SAP object type and its node types (RAP business object modeling); the type is activated before its root node
+		add("RONT", "/sap/bc/adt/businessobjects/rontrot", "SAP object type", "RONT/ROT", BLUES_V2, BLUE, true);
+		add("NONT", "/sap/bc/adt/businessobjects/nontnot", "SAP object node type", "NONT/NOT", BLUES_V2, BLUE, true);
 		add("TABL/DTI", AdtTableIndex.COLLECTION, "secondary index of a table", "TABL/DTI", BLUES_V1, BLUE, true);
-		// read only, as in ARC-1 (7.58, 8.16, BTP)
+		// written since ARC-1 1.11 (7.58, 8.16, BTP); names in lower case, the source checked against SAP's schema
 		TYPES.put("SMBC", new Type("SMBC", "/sap/bc/adt/bct/smbctyp", "business configuration maintenance object",
-				"SMBC/TYP", BLUES_V1, BLUE, true, true));
+				"SMBC/TYP", BLUES_V1, BLUE, true, true, true));
 	}
 
 	private static void add(String code, String collection, String label, String createType, String metadataType,
 			String root, boolean json) {
-		TYPES.put(code, new Type(code, collection, label, createType, metadataType, root, json, false));
+		TYPES.put(code, new Type(code, collection, label, createType, metadataType, root, json, false, false));
 	}
 
 	private AdtServerDriven() {
@@ -115,7 +121,7 @@ final class AdtServerDriven {
 		if (t.code().equals("TABL/DTI")) {
 			return AdtTableIndex.uri(name);
 		}
-		return t.collection() + "/" + (t.readOnly() ? AdtObjectRef.encodeName(name)
+		return t.collection() + "/" + (t.lowerCase() ? AdtObjectRef.encodeName(name)
 				: URLEncoder.encode(name.trim().toUpperCase(Locale.ROOT), StandardCharsets.UTF_8));
 	}
 
@@ -188,6 +194,130 @@ final class AdtServerDriven {
 		}
 	}
 
+	private static final String SCHEMA_TYPES = "application/vnd.sap.adt.serverdriven.schema.v1+json; "
+			+ "framework=objectTypes.v1, application/vnd.sap.adt.objecttypeschema.v1+json";
+	private static final int MAX_SCHEMA_PROBLEMS = 20;
+
+	/**
+	 * Checks a source against SAP's schema for the object ({@code base} is
+	 * the object URI, for a create the collection's {@code $new}) before
+	 * anything is written. Only type, const, enum, maxLength, properties,
+	 * additionalProperties and items are looked at; no pattern runs.
+	 *
+	 * @return a note when SAP serves no schema, empty when the source fits
+	 * @throws AdtException naming every problem (at most 20), nothing written
+	 */
+	static String checkSchema(AdtClient c, Type t, String base, String name, String source,
+			de.kiliantaubmann.bella.core.util.CancelToken cancel) throws IOException {
+		if (!t.schemaCheck() || source == null || source.isBlank()) {
+			return "";
+		}
+		AdtResponse r = c.exchange(AdtRequest.get(base + "/schema", SCHEMA_TYPES), cancel);
+		if (r.status() == 404 || r.status() == 406) {
+			return "\nSAP's schema for " + t.code() + " could not be read; values SAP does not accept may have been "
+					+ "dropped. Read the source back to compare.";
+		}
+		if (!r.ok()) {
+			throw new AdtException(r.status(), "Could not read SAP's schema for " + name + ": " + AdtErrors.message(r)
+					+ " Nothing was written.");
+		}
+		JsonElement schema;
+		try {
+			schema = Json.GSON.fromJson(r.body(), JsonElement.class);
+		} catch (JsonParseException e) {
+			schema = null;
+		}
+		if (schema == null || !schema.isJsonObject() || !"object".equals(Json.str(schema.getAsJsonObject(), "type"))
+				|| !(schema.getAsJsonObject().get("properties") instanceof JsonObject)) {
+			throw new AdtException(502, "SAP did not return the expected object schema for " + name + "; nothing was "
+					+ "written.");
+		}
+		java.util.List<String> problems = new java.util.ArrayList<>();
+		walk(schema.getAsJsonObject(), Json.GSON.fromJson(source, JsonElement.class), "", problems);
+		if (!problems.isEmpty()) {
+			throw new AdtException(400, "The source of " + name + " does not match SAP's schema for " + t.code()
+					+ "; nothing was written:\n- " + String.join("\n- ", problems));
+		}
+		return "";
+	}
+
+	private static boolean typeMatches(String type, JsonElement v) {
+		if (type == null) {
+			return true;
+		}
+		return switch (type) {
+		case "object" -> v != null && v.isJsonObject();
+		case "array" -> v != null && v.isJsonArray();
+		case "string" -> v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isString();
+		case "boolean" -> v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isBoolean();
+		case "integer" -> v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber()
+				&& v.getAsDouble() == Math.rint(v.getAsDouble());
+		case "number" -> v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber();
+		default -> true;
+		};
+	}
+
+	private static void walk(JsonObject node, JsonElement data, String path, java.util.List<String> problems) {
+		if (problems.size() >= MAX_SCHEMA_PROBLEMS) {
+			return;
+		}
+		String at = path.isEmpty() ? "/" : path;
+		JsonElement type = node.get("type");
+		if (type != null && type.isJsonPrimitive() && !typeMatches(type.getAsString(), data)) {
+			problems.add(at + ": expected " + type.getAsString());
+			return;
+		}
+		JsonElement constant = node.get("const");
+		if (constant != null && constant.isJsonPrimitive() && constant.getAsJsonPrimitive().isString()
+				&& !constant.equals(data)) {
+			problems.add(at + ": expected " + constant);
+			return;
+		}
+		if (node.get("enum") instanceof com.google.gson.JsonArray allowed) {
+			boolean ok = false;
+			for (JsonElement a : allowed) {
+				ok |= a.equals(data);
+			}
+			if (!ok) {
+				java.util.List<String> values = new java.util.ArrayList<>();
+				allowed.forEach(a -> values.add(a.isJsonPrimitive() ? a.getAsString() : a.toString()));
+				problems.add(at + ": " + data + " is not allowed. Allowed values: " + String.join(", ", values));
+			}
+		}
+		// SAP counts field lengths in UTF-16 code units, as Java does
+		JsonElement max = node.get("maxLength");
+		if (max != null && max.isJsonPrimitive() && max.getAsJsonPrimitive().isNumber() && data != null
+				&& data.isJsonPrimitive() && data.getAsJsonPrimitive().isString()
+				&& data.getAsString().length() > max.getAsInt()) {
+			problems.add(at + ": longer than " + max.getAsInt() + " UTF-16 code units");
+		}
+		if (data != null && data.isJsonObject()) {
+			JsonObject props = node.get("properties") instanceof JsonObject p ? p : new JsonObject();
+			boolean closed = node.get("additionalProperties") != null
+					&& node.get("additionalProperties").isJsonPrimitive()
+					&& !node.get("additionalProperties").getAsBoolean();
+			for (Map.Entry<String, JsonElement> e : data.getAsJsonObject().entrySet()) {
+				if (problems.size() >= MAX_SCHEMA_PROBLEMS) {
+					break;
+				}
+				if (props.get(e.getKey()) instanceof JsonObject child) {
+					walk(child, e.getValue(), path + "/" + e.getKey(), problems);
+				} else if (closed) {
+					problems.add(at + ": unknown property \"" + e.getKey() + "\"");
+				}
+			}
+		}
+		if (data != null && data.isJsonArray() && node.get("items") instanceof JsonObject items) {
+			int i = 0;
+			for (JsonElement item : data.getAsJsonArray()) {
+				if (problems.size() >= MAX_SCHEMA_PROBLEMS) {
+					break;
+				}
+				walk(items, item, path + "/" + i++, problems);
+			}
+		}
+	}
+
 	/** Header line of a read: name, description, package, version. */
 	static String header(Type t, String metadataXml) throws IOException {
 		Document d = AdtXml.parse(metadataXml);
@@ -201,7 +331,7 @@ final class AdtServerDriven {
 		return t.code() + " " + AdtXml.attr(root, "name") + " (" + t.label() + ")"
 				+ (AdtXml.attr(root, "description").isEmpty() ? "" : ": " + AdtXml.attr(root, "description"))
 				+ (pkg.isEmpty() ? "" : ", package " + pkg) + (version.isEmpty() ? "" : ", " + version) + ". Source ("
-				+ (t.json() ? "AFF JSON" : "CDS") + (t.readOnly() ? ", read only in Bella" : "; change it with adt_write_source")
+				+ (t.json() ? "AFF JSON" : "CDS") + "; change it with adt_write_source"
 				+ "):";
 	}
 }

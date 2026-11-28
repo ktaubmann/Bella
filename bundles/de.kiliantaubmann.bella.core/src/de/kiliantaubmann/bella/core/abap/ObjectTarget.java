@@ -114,7 +114,7 @@ public record ObjectTarget(String name, String type) {
 			if (action != null && action.toLowerCase(Locale.ROOT).contains("delete")) {
 				return false;
 			}
-			return sourceFromToolInput(input) != null;
+			return sourceFromToolInput(input) != null || input != null && string(input, "old_text") != null;
 		}
 		return false;
 	}

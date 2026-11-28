@@ -83,13 +83,19 @@ public final class OpenEditorRouter implements WriteGuard {
 		String source = ObjectTarget.sourceFromToolInput(input);
 		String include = Json.str(input, "include");
 		String method = Json.str(input, "method");
+		String[] replace = input.has("old_text") ? new String[] { Json.str(input, "old_text"), Json.str(input, "new_text") }
+				: null;
 		AtomicReference<Optional<ToolResult>> result = new AtomicReference<>(Optional.empty());
-		Display.getDefault().syncExec(() -> result.set(writeIntoOpenEditor(target.get(), include, method, source)));
+		Display.getDefault().syncExec(() -> result.set(writeIntoOpenEditor(target.get(), include, method, source, replace)));
 		return result.get();
 	}
 
+	/**
+	 * @param replace with {@code old_text}: the exact text and its replacement,
+	 *                applied to the editor buffer instead of a whole source
+	 */
 	private static Optional<ToolResult> writeIntoOpenEditor(ObjectTarget target, String include, String method,
-			String source) {
+			String source, String[] replace) {
 		IEditorPart part = findOpenEditor(target);
 		if (part == null) {
 			return Optional.empty();
@@ -104,7 +110,18 @@ public final class OpenEditorRouter implements WriteGuard {
 		IDocument doc = EditorBridge.document(editor.get());
 		String before = doc.get();
 		String written = source;
-		if (method != null && !method.isBlank()) {
+		if (replace != null) {
+			if (source != null || method != null && !method.isBlank()) {
+				return Optional.of(ToolResult.error(
+						"Give either 'old_text' with 'new_text', or 'source' (optionally with 'method')."));
+			}
+			try {
+				source = AbapEdit.replaceOnce(before, replace[0], replace[1]);
+			} catch (AbapEdit.NoUniqueMatch e) {
+				return Optional.of(ToolResult.error("Not changed in the open editor of " + target.name() + ": "
+						+ e.getMessage()));
+			}
+		} else if (method != null && !method.isBlank()) {
 			Optional<String> updated = AbapEdit.replaceMethod(before, method, source);
 			if (updated.isEmpty()) {
 				return Optional.of(ToolResult.error("Method " + method.toUpperCase(Locale.ROOT)
@@ -113,11 +130,12 @@ public final class OpenEditorRouter implements WriteGuard {
 			}
 			source = updated.get();
 		}
+		String checked = replace != null ? source : written;
 		return replaceBuffer(part, editor.get(), doc, target, before, source)
 				.or(() -> Optional.of(ToolResult.ok(target.name()
 						+ " is open in the developer's editor, so the new source was written into the editor buffer. "
 						+ "It is NOT saved and NOT activated; the developer reviews it and saves/activates in ADT."
-						+ styleCheck(written, method != null && !method.isBlank(), lintTarget(part)))));
+						+ styleCheck(checked, method != null && !method.isBlank(), lintTarget(part)))));
 	}
 
 	/** adt_edit_code on an open object: the same change, applied to the editor buffer. */

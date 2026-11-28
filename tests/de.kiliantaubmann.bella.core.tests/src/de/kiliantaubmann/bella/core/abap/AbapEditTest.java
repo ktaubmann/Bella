@@ -69,4 +69,17 @@ class AbapEditTest {
 		org.junit.jupiter.api.Assertions.assertArrayEquals(new int[] { ifLine, endLine - ifLine },
 				AbapEdit.wholeLines(src, ifLine, endLine - ifLine), "whole lines stay");
 	}
+
+	@Test
+	void replaceOnceNeedsExactlyOneMatchAndKeepsLineBreaks() throws Exception {
+		assertEquals("REPORT z.\r\nWRITE 'new'.\r\n  WRITE 'b'.\r\n", AbapEdit.replaceOnce(
+				"REPORT z.\r\nWRITE 'old'.\r\n  WRITE 'b'.\r\n", "WRITE 'old'.\n  WRITE", "WRITE 'new'.\n  WRITE"));
+		assertEquals("a\nc", AbapEdit.replaceOnce("a\nb\nc", "b\n", ""));
+		assertEquals("a\nB\n", AbapEdit.replaceOnce("a\nb\n", "b", "B"));
+		for (String[] bad : new String[][] { { "a b a", "a" }, { "a b", "c" }, { "a", "" }, { "a a a", "a" } }) {
+			AbapEdit.NoUniqueMatch e = org.junit.jupiter.api.Assertions.assertThrows(AbapEdit.NoUniqueMatch.class,
+					() -> AbapEdit.replaceOnce(bad[0], bad[1], "x"));
+			assertTrue(e.getMessage().contains("old_text"), e.getMessage());
+		}
+	}
 }

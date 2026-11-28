@@ -92,8 +92,40 @@ final class AdtAppLog {
 		return URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 
+	/** Message types the log service filters by. */
+	static final List<String> SEVERITIES = List.of("A", "E", "W", "I", "S");
+
+	/**
+	 * The severities to filter by: comma- or blank-separated, unique, each one
+	 * of {@link #SEVERITIES}; empty for all messages.
+	 */
+	static List<String> severities(String given) throws AdtException {
+		if (given == null || given.isBlank()) {
+			return List.of();
+		}
+		List<String> out = new ArrayList<>();
+		for (String part : given.trim().toUpperCase(java.util.Locale.ROOT).split("[\\s,;]+")) {
+			if (!SEVERITIES.contains(part) || out.contains(part)) {
+				throw new AdtException(400, "Give 'severities' as 1-5 unique values from A, E, W, I, S, e.g. A,E.");
+			}
+			out.add(part);
+		}
+		return out;
+	}
+
 	/** Header and one page of messages of the log, as text for the model. */
 	static String read(AdtClient c, String logNumber, int maxRows, int offset, CancelToken cancel) throws IOException {
+		return read(c, logNumber, maxRows, offset, null, cancel);
+	}
+
+	/**
+	 * Header and one page of messages of the log, as text for the model; with
+	 * {@code severities} (e.g. {@code A,E}) only messages of those types, as
+	 * ARC-1 filters them.
+	 */
+	static String read(AdtClient c, String logNumber, int maxRows, int offset, String severities, CancelToken cancel)
+			throws IOException {
+		List<String> types = severities(severities);
 		String number = logNumber == null ? "" : logNumber.trim();
 		if (!number.matches("\\d{20}") || maxRows < 1 || maxRows > MAX_ROWS || offset < 0 || offset > MAX_OFFSET) {
 			throw new AdtException(400, "Give the exact 20-digit 'log_number' (SLG1), 'max_rows' 1-" + MAX_ROWS
@@ -119,13 +151,25 @@ final class AdtAppLog {
 		}
 		// the key SAP returned, never a URL from the answer; escaped for OData and the URL
 		String key = enc(handle.replace("'", "''")).replace("'", "%27");
+		// built only from the checked types, never from the caller's text
+		String filter = types.isEmpty() ? ""
+				: "&$filter=" + enc(String.join(" or ", types.stream().map(t -> "Type eq '" + t + "'").toList()));
 		Page messages = page(c, "ApplicationLogOverviewSet('" + key + "')/ApplicationLogMessageSet?$top="
-				+ (maxRows + 1) + "&$skip=" + offset + "&$format=json", maxRows + 1, cancel);
+				+ (maxRows + 1) + "&$skip=" + offset + filter + "&$format=json", maxRows + 1, cancel);
 		StringBuilder sb = new StringBuilder("Application log ").append(number).append(": object ")
 				.append(string(header, "Object")).append(" / ").append(string(header, "SubObject"));
 		String external = string(header, "ExternalNumber");
 		sb.append(external.isBlank() ? "" : ", external number " + external).append(", severity ")
-				.append(string(header, "Severity")).append(", created ").append(string(header, "CreatedAt")).append('\n');
+				.append(string(header, "Severity")).append(", created ").append(string(header, "CreatedAt"));
+		JsonElement total = header.get("MessageTotalCount");
+		if (total != null) {
+			if (!total.isJsonPrimitive() || !total.getAsJsonPrimitive().isNumber() || total.getAsDouble() < 0
+					|| total.getAsDouble() != Math.rint(total.getAsDouble())) {
+				throw invalid();
+			}
+			sb.append(", ").append(total.getAsLong()).append(" messages in all");
+		}
+		sb.append(types.isEmpty() ? "" : "; only types " + String.join(", ", types) + " are shown").append('\n');
 		Set<String> numbers = new HashSet<>();
 		int shown = 0;
 		for (JsonObject m : messages.rows()) {
@@ -134,13 +178,27 @@ final class AdtAppLog {
 				throw invalid();
 			}
 			String type = string(m, "Type");
+			if (!types.isEmpty() && !types.contains(type)) {
+				throw invalid();
+			}
 			String text = string(m, "Text");
+			// positions 1-5 hold the log's own context fields; shown only when SAP sends all of them
+			List<String> context = new ArrayList<>();
+			for (int i = 1; i <= 5; i++) {
+				if (m.has("ContextField" + i)) {
+					context.add(string(m, "ContextField" + i));
+				}
+			}
+			String level = m.has("DetailLevel") ? string(m, "DetailLevel") : "";
 			String time = string(m, "Timestamp");
 			boolean longText = bool(m, "HasLongText");
 			boolean details = bool(m, "HasDetailText");
 			if (shown++ < maxRows) {
 				sb.append(no).append(' ').append(type).append(' ').append(time).append(": ").append(text)
 						.append(longText ? " [long text in SLG1]" : "").append(details ? " [details in SLG1]" : "")
+						.append(level.isBlank() ? "" : " [level " + level + "]")
+						.append(context.size() == 5 && context.stream().anyMatch(x -> !x.isBlank())
+								? " [context " + String.join(" | ", context) + "]" : "")
 						.append('\n');
 			}
 		}

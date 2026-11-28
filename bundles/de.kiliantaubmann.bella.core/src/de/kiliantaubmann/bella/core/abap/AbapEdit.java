@@ -17,6 +17,47 @@ public final class AbapEdit {
 	private AbapEdit() {
 	}
 
+	/** An exact text replacement that does not match exactly once. */
+	public static final class NoUniqueMatch extends Exception {
+		private static final long serialVersionUID = 1L;
+
+		NoUniqueMatch(String message) {
+			super(message);
+		}
+	}
+
+	/**
+	 * The source with the one exact occurrence of {@code oldText} replaced by
+	 * {@code newText} (empty deletes it), as ARC-1's {@code edit_content}.
+	 * Line breaks of both texts follow the source (CRLF or LF); everything
+	 * outside the match stays byte for byte.
+	 *
+	 * @throws NoUniqueMatch if {@code oldText} is empty, missing or occurs more
+	 *                       than once
+	 */
+	public static String replaceOnce(String source, String oldText, String newText) throws NoUniqueMatch {
+		if (oldText == null || oldText.isEmpty()) {
+			throw new NoUniqueMatch("Give 'old_text', the exact text to replace.");
+		}
+		String eol = source.contains("\r\n") ? "\r\n" : "\n";
+		String old = oldText.replace("\r\n", "\n").replace("\n", eol);
+		String replacement = (newText == null ? "" : newText).replace("\r\n", "\n").replace("\n", eol);
+		int at = source.indexOf(old);
+		if (at < 0) {
+			throw new NoUniqueMatch("'old_text' does not occur in the current source; read it again and copy the text "
+					+ "exactly, with its indentation.");
+		}
+		int count = 0;
+		for (int i = at; i >= 0 && count < 3; i = source.indexOf(old, i + 1)) {
+			count++;
+		}
+		if (count > 1) {
+			throw new NoUniqueMatch("'old_text' occurs " + (count > 2 ? "more than twice" : "twice")
+					+ " in the source; add surrounding lines until it occurs only once.");
+		}
+		return source.substring(0, at) + replacement + source.substring(at + old.length());
+	}
+
 	/**
 	 * Replacement for the body of a routine: everything between the opening
 	 * statement and the line of the closing statement. The new body is indented

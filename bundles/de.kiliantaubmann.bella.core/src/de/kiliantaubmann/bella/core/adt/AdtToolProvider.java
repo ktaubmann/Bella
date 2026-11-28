@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -162,9 +164,11 @@ public final class AdtToolProvider implements ToolProvider {
 	private static final String SERVER_DRIVEN_DESC = "DRTY (CDS simple type or enum), DSFD (CDS scalar function), DTDC "
 			+ "(CDS dynamic cache), DTSC (CDS static cache), DESD (CDS logical external schema), CSNM (CSN model), EVTB "
 			+ "(RAP event binding), EVTO (RAP event object), COTA (communication target), UIAD (launchpad app descriptor "
-			+ "item), APLO (application log object), SAJC/SAJT (application job catalog entry/template), TABL/DTI "
+			+ "item), APLO (application log object), SAJC/SAJT (application job catalog entry/template), RONT/NONT (SAP "
+			+ "object type and node type; activate the RONT before its root NONT), SMBC (business configuration "
+			+ "maintenance object; the source is checked against SAP's schema), TABL/DTI "
 			+ "(secondary index TABLE~ID; AFF JSON with uniqueIndex and indexFields; package of its table)";
-	private static final String TYPE_DESC = "Object type: CLAS, INTF, PROG, INCL, FUGR (function group), FUNC (function module), TABL (table or structure), TABL/DTT (technical settings of a table), TABL/DTI (secondary index, named TABLE~ID), DTEL, DOMA, TTYP, MSAG, DDLS, BDEF, SRVD, VIEW (classic DDIC view), ENQU (lock object), TRAN (transaction), ENHO (enhancement implementation), ENHS (enhancement spot), SKTD (knowledge transfer document), AUTH (authorization field), FEATURE_TOGGLE, SOBJ (BOR object type; 'method' reads one method's program), SMBC (business configuration maintenance object), and from SAP_BASIS 8.16 (some 7.58) " + SERVER_DRIVEN_DESC
+	private static final String TYPE_DESC = "Object type: CLAS, INTF, PROG, INCL, FUGR (function group), FUNC (function module), TABL (table or structure), TABL/DTT (technical settings of a table), TABL/DTI (secondary index, named TABLE~ID), DTEL, DOMA, TTYP, MSAG, DDLS, BDEF, SRVD, VIEW (classic DDIC view), ENQU (lock object), TRAN (transaction), ENHO (enhancement implementation), ENHS (enhancement spot), SKTD (knowledge transfer document), AUTH (authorization field), FEATURE_TOGGLE, SOBJ (BOR object type; 'method' reads one method's program), SOD1 (API package) and SOD2 (API package assignment; 'include' ord reads its ORD document, specs its resource definitions) on premise, and from SAP_BASIS 8.16 (some 7.58) " + SERVER_DRIVEN_DESC
 			+ ". Omit if unknown.";
 	/**
 	 * The type parameter of every tool but {@code adt_read_source}: the full
@@ -186,6 +190,8 @@ public final class AdtToolProvider implements ToolProvider {
 	private static final String CREATE_TYPE_DESC = "CLAS, INTF, PROG, INCL, FUGR (function group), FUNC (function "
 			+ "module, needs 'group'), MSAG (message class), DTEL, DOMA, TTYP, TABL/DT (table), TABL/DS (structure), "
 			+ "DDLS, DCLS, DDLX, BDEF, SRVD, SRVB (service binding), ENHO (BAdI implementation), ENQU (lock object), "
+			+ "SOD1 (API package; 'source' JSON with at least abbreviation), SOD2 (API package assignment; 'source' JSON "
+			+ "with apiPackage and apiObject {type, name, subType, subName}), "
 			+ "SKTD (knowledge transfer document of a CDS view, behavior or service definition, service binding or "
 			+ "package), and from SAP_BASIS 8.16 (some 7.58) " + SERVER_DRIVEN_DESC + " with 'source' as AFF JSON "
 			+ "(CDS text for DRTY, DSFD, DTDC, DTSC); SAJC needs generalInformation.className, SAJT "
@@ -293,7 +299,9 @@ public final class AdtToolProvider implements ToolProvider {
 				"long_text discover: one-character SAP language key, e.g. E or D.", "phrase", "string",
 				"long_text search: text to find.", "log_number", "string",
 				"application_log: the 20-digit log number.", "offset", "integer",
-				"application_log: first message (default 0).", "system", "string", SYSTEM_DESC);
+				"application_log: first message (default 0).", "severities", "string",
+				"application_log: only messages of these types, comma-separated from A (abort), E, W, I, S, e.g. A,E.",
+				"system", "string", SYSTEM_DESC);
 		sc.getAsJsonObject("properties").add("keys", arrayOf("long_text read and search: exact keys from discover, "
 				+ "as {object, name, id, language}.", "object", "string", "name", "string", "id", "string", "language",
 				"string"));
@@ -356,7 +364,8 @@ public final class AdtToolProvider implements ToolProvider {
 				Capability.SEARCH, ToolSpec.Kind.READ));
 		JsonObject readSchema = schema(new String[] { "name" }, objectProps("include", "string",
 				"Class include: main, definitions, implementations, macros, testclasses. For a table: indexes lists its "
-						+ "secondary indexes.", "method", "string",
+						+ "secondary indexes. For a service binding (SRVB): service_info gives per service version the "
+						+ "publication state, URL and entity sets with navigations.", "method", "string",
 				"Only this method: its declaration and METHOD … ENDMETHOD, e.g. GET_ITEMS or ZIF_X~SAVE.", "grep",
 				"string", "Only lines matching this regex (case-insensitive), with line numbers and 2 lines of context.",
 				"version", "string",
@@ -462,10 +471,13 @@ public final class AdtToolProvider implements ToolProvider {
 						+ "completion at line/column; 'hierarchy': superclass, interfaces and subclasses of a class; "
 						+ "'impact': what a CDS view (DDLS) reads and associates and what uses it (CDS views, behavior "
 						+ "and service definitions, bindings, access controls, metadata extensions, ABAP code), before "
-						+ "changing it; 'structure': includes and append structures of a table or structure (TABL). "
+						+ "changing it; 'structure': includes and append structures of a table or structure (TABL); "
+						+ "'extensions': the appends SAP's enhancement relation lists for a table or structure (also "
+						+ "appends with only value helps or foreign keys), or the behavior definitions that extend a "
+						+ "behavior definition (BDEF), each checked in its source. "
 						+ "Lines count from 1, columns from 0.",
 				schema(new String[] { "name", "action" }, objectProps("action", "string",
-						"definition, references, completion, hierarchy, impact or structure.", "include_indirect",
+						"definition, references, completion, hierarchy, impact, structure or extensions.", "include_indirect",
 						"boolean", "impact: also uses through other objects (default false).", "appends", "boolean",
 						"structure: also look for append structures (default true).", "line", "integer", "Line (from 1).",
 						"column", "integer", "Column (from 0).", "include", "string", "Class include, default main.",
@@ -507,7 +519,8 @@ public final class AdtToolProvider implements ToolProvider {
 						+ "of 'object' (e.g. TEXT) whose name starts with 'name_prefix' (optional 'id', 'language', "
 						+ "'max_rows' up to 50); 'read' returns the lines of up to 25 exact 'keys'; 'search' finds "
 						+ "'phrase' (case-sensitive) in them. 'action' 'application_log' reads one saved application log "
-						+ "(SLG1) by its 20-digit 'log_number', 'max_rows' up to 100 messages from 'offset'.",
+						+ "(SLG1) by its 20-digit 'log_number', 'max_rows' up to 100 messages from 'offset', optionally "
+						+ "only the 'severities' given (e.g. A,E for errors).",
 				tableSchema(), Capability.TABLE_CONTENTS, ToolSpec.Kind.READ));
 		t.add(ToolSpec.of("adt_flp_manage",
 				"Change the Fiori launchpad customizing (page builder, client-wide); Bella always asks first. "
@@ -528,16 +541,21 @@ public final class AdtToolProvider implements ToolProvider {
 						SYSTEM_DESC),
 				null, ToolSpec.Kind.WRITE));
 		t.add(ToolSpec.of("adt_write_source",
-				"Replace the complete source of an object (main source or a class include), or with 'method' only the body of one method. "
+				"Replace the complete source of an object (main source or a class include), with 'method' only the body of one method, "
+						+ "or with 'old_text' and 'new_text' one exact piece of the current source. "
 						+ "Works for ABAP (classes, interfaces, programs, includes, function modules) and for CDS views (DDLS), "
 						+ "access controls (DCLS), metadata extensions (DDLX), behavior definitions (BDEF) and service definitions (SRVD), "
 						+ "and the Markdown of knowledge transfer documents (SKTD; with several documented nodes each part "
 						+ "under its \"## <node id>\" heading, as adt_read_source shows them), and the AFF JSON or CDS "
 						+ "source of the newer object types (DRTY, DSFD, DTDC, EVTB, APLO …). If the object is open in the developer's editor, the code is written into the editor instead and not saved. Otherwise it is saved (not activated) in the SAP system. "
 						+ "ABAP main sources are checked by SAP before saving; a write that adds syntax errors is refused.",
-				schema(new String[] { "name", "source" }, objectProps("source", "string",
+				schema(new String[] { "name" }, objectProps("source", "string",
 						"Complete new source code, or with 'method' the new method body.", "method", "string",
-						"Replace only the body of this method (between METHOD and ENDMETHOD).",
+						"Replace only the body of this method (between METHOD and ENDMETHOD).", "old_text", "string",
+						"Instead of 'source': exact text of the current source to replace (with its indentation); it "
+								+ "must occur exactly once, so add surrounding lines if needed. Saves tokens for small "
+								+ "changes in programs, includes, tables and structures.",
+						"new_text", "string", "With 'old_text': its replacement; empty deletes it.",
 						"include", "string", "Class include, default main.", "transport", "string",
 						"Transport request, required for non-local objects unless already assigned.", "allow_errors",
 						"boolean", "Save even though the new source adds syntax errors; only for an intended step.")),
@@ -673,14 +691,16 @@ public final class AdtToolProvider implements ToolProvider {
 				null, ToolSpec.Kind.WRITE));
 		t.add(ToolSpec.of("adt_transport_manage",
 				"Change transport requests; Bella always asks first, and releasing stays impossible. 'create' a "
-						+ "workbench request ('description', optional 'package', 'transport_layer' or 'target'); "
+						+ "workbench request ('description', optional 'package', 'transport_layer' or 'target') or with "
+						+ "'request_type' W a customizing request ('description', optional 'target'); "
 						+ "'reassign' to another 'owner' ('with_tasks'); 'delete' ('with_tasks'); 'remove_object' from a "
 						+ "request ('pgmid', 'object_type', 'object_name', e.g. R3TR CLAS ZCL_X). Transport layers and "
 						+ "targets: adt_transports 'layers' or 'targets'.",
 				schema(new String[] { "action" }, "action", "string", "create, reassign, delete or remove_object.",
 						"request", "string", "Transport request number.", "description", "string", "create.", "package",
 						"string", "create: package whose route the request follows.", "transport_layer", "string",
-						"create.", "target", "string", "create: transport target.", "owner", "string", "reassign.",
+						"create.", "target", "string", "create: transport target.", "request_type", "string",
+						"create: K workbench (default) or W customizing.", "owner", "string", "reassign.",
 						"with_tasks", "boolean", "reassign/delete: the open tasks too.", "pgmid", "string",
 						"remove_object, e.g. R3TR.", "object_type", "string", "remove_object, e.g. CLAS.", "object_name",
 						"string", "remove_object.", "system", "string", SYSTEM_DESC),
@@ -720,12 +740,23 @@ public final class AdtToolProvider implements ToolProvider {
 				"RAP helpers. 'generate_handlers': adds the handler classes and methods a behavior definition needs "
 						+ "(actions, determinations, validations, features, authorization) to a behavior pool's local "
 						+ "types, like Eclipse's Generate Behavior Implementation ('name': the behavior pool class, "
-						+ "optional 'bdef', 'dry_run'). 'publish_srvb' / 'unpublish_srvb' a service binding ('name').",
+						+ "optional 'bdef', 'dry_run'). 'publish_srvb' / 'unpublish_srvb' a service binding ('name'). "
+						+ "'generate_service' runs SAP's RAP service generator on a database table ('name') and creates "
+						+ "the whole stack (CDS views, behavior definition and pool, service definition and binding, for "
+						+ "'generator' ui also draft table and metadata extension) in 'package' (from SAP_BASIS 7.58): "
+						+ "always first with 'dry_run' true and show the developer the planned objects; rename them with "
+						+ "'changes' (JSON with only the keys of the dry run's input to change).",
 				schema(new String[] { "action", "name" }, "action", "string",
-						"generate_handlers, publish_srvb or unpublish_srvb.", "name", "string",
-						"Behavior pool class or service binding.", "bdef", "string",
+						"generate_handlers, publish_srvb, unpublish_srvb or generate_service.", "name", "string",
+						"Behavior pool class, service binding, or for generate_service the database table.", "bdef", "string",
 						"generate_handlers: behavior definition; default from FOR BEHAVIOR OF.", "dry_run", "boolean",
-						"generate_handlers: show the include without saving.", "transport", "string", "Transport request.",
+						"generate_handlers: show the include without saving; generate_service: check and list the "
+								+ "planned objects without creating them.",
+						"generator", "string", "generate_service: ui (OData UI service) or webapi (OData Web API service).",
+						"package", "string", "generate_service: target package (default the development package).",
+						"changes", "string", "generate_service: renames as JSON, e.g. "
+								+ "{\"businessService\":{\"serviceBinding\":{\"name\":\"ZUI_TRAVEL_O4\"}}}.",
+						"transport", "string", "Transport request.",
 						"system", "string", SYSTEM_DESC),
 				null, ToolSpec.Kind.WRITE));
 		t.add(ToolSpec.of("adt_ui5",
@@ -772,6 +803,24 @@ public final class AdtToolProvider implements ToolProvider {
 
 	@Override
 	public Optional<String> refuse(String name, JsonObject in, CancelToken cancel) {
+		if (name.equals("adt_rap") && "generate_service".equals(action(in))) {
+			// the generator creates new objects in 'package': checked as a create there, never by the table's package
+			JsonObject create = new JsonObject();
+			create.addProperty("name", Json.str(in, "name") == null ? "" : Json.str(in, "name"));
+			create.addProperty("type", "DDLS");
+			for (String key : List.of("package", "transport", "system")) {
+				if (in.has(key)) {
+					create.add(key, in.get(key));
+				}
+			}
+			Optional<String> refused = refuse("adt_create_object", create, cancel);
+			for (String key : List.of("package", "transport")) {
+				if (create.has(key)) {
+					in.add(key, create.get(key)); // the development package and request filled in
+				}
+			}
+			return refused;
+		}
 		if (name.equals("adt_create_object") && Json.arr(in, "objects") != null) {
 			// every entry passes the checks of a single create; their fills (package, transport) stay in the entry
 			List<JsonObject> items;
@@ -861,6 +910,9 @@ public final class AdtToolProvider implements ToolProvider {
 		if (sdo != null) {
 			// the package reference comes only with the type's own media type
 			return AdtClient.parsePackage(c.readMetadata(ref.uri(), sdo.metadataType(), cancel));
+		}
+		if (AdtApiCatalog.typeOfUri(ref.uri()) != null) {
+			return AdtClient.parsePackage(c.readMetadata(ref.uri(), AdtApiCatalog.BLUES_V1, cancel));
 		}
 		return ref.packageName().isEmpty() ? c.packageOf(ref.uri(), cancel) : ref.packageName().toUpperCase(Locale.ROOT);
 	}
@@ -1658,6 +1710,25 @@ public final class AdtToolProvider implements ToolProvider {
 		if ("indexes".equalsIgnoreCase(String.valueOf(Json.str(in, "include")).trim())) {
 			return ToolResult.ok(AdtTableIndex.list(c, requiredName(in), cancel));
 		}
+		if ("service_info".equalsIgnoreCase(String.valueOf(Json.str(in, "include")).trim())) {
+			// publication state and entity sets change outside the binding's source, so this is never cached
+			return ToolResult.ok(AdtServiceInfo.read(c, requiredName(in), cancel));
+		}
+		String catalog = AdtApiCatalog.type(Json.str(in, "type"));
+		if (catalog != null) {
+			String inc = Json.str(in, "include") == null ? "" : Json.str(in, "include").trim().toLowerCase(Locale.ROOT);
+			if (inc.isEmpty() || inc.equals("main")) {
+				return ToolResult.ok(AdtApiCatalog.read(c, catalog, requiredName(in), cancel));
+			}
+			if (catalog.equals("SOD2") && inc.equals("ord")) {
+				return ToolResult.ok(AdtApiCatalog.ord(c, requiredName(in), cancel));
+			}
+			if (catalog.equals("SOD2") && (inc.equals("specs") || AdtApiCatalog.SPEC_KINDS.contains(inc))) {
+				return ToolResult.ok(AdtApiCatalog.specs(c, requiredName(in), inc.equals("specs") ? null : inc, cancel));
+			}
+			return ToolResult.error(catalog.equals("SOD2") ? "include for SOD2 is ord, specs or one of "
+					+ String.join(", ", AdtApiCatalog.SPEC_KINDS) + "." : "SOD1 has no include.");
+		}
 		if (List.of("SOBJ", "BOR").contains(String.valueOf(Json.str(in, "type")).trim().toUpperCase(Locale.ROOT))) {
 			// no ADT service; a search for SOBJ finds maintenance objects instead
 			return ToolResult.ok(AdtSpecialObjects.bor(c, requiredName(in), Json.str(in, "method"), cancel));
@@ -2273,6 +2344,17 @@ public final class AdtToolProvider implements ToolProvider {
 			return ToolResult.ok(AdtRelations.impact(c, ref, flag(in, "include_indirect", false),
 					scopeFilter(sys, c, cancel), cancel));
 		}
+		if (a.equals("extensions")) {
+			String t = ref.type().toUpperCase(Locale.ROOT);
+			if (t.startsWith("TABL")) {
+				return ToolResult.ok(AdtExtensions.ddic(c, ref, cancel));
+			}
+			if (t.startsWith("BDEF")) {
+				return ToolResult.ok(AdtExtensions.bdef(c, ref, scopeFilter(sys, c, cancel), cancel));
+			}
+			return ToolResult.error("'extensions' is for tables and structures (TABL) and behavior definitions (BDEF); "
+					+ ref.name() + " is " + ref.type() + ".");
+		}
 		if (a.equals("structure")) {
 			if (!ref.type().toUpperCase(Locale.ROOT).startsWith("TABL")) {
 				return ToolResult.error("'structure' is for tables and structures (TABL); " + ref.name() + " is "
@@ -2453,6 +2535,18 @@ public final class AdtToolProvider implements ToolProvider {
 		AdtClient c = client(s);
 		AdtObjectRef ref = resolve(c, in, cancel);
 		String uri = AdtObjectRef.objectUri(ref.uri());
+		String catalog = AdtApiCatalog.typeOfUri(uri);
+		if (catalog != null) {
+			// SAP's deletion framework checks what depends on it
+			String tr;
+			try {
+				tr = AdtApiCatalog.delete(c, catalog, ref.name(), Json.str(in, "transport"), cancel);
+			} finally {
+				c.invalidate(uri);
+			}
+			return ToolResult.ok("Deleted " + ref.name() + " (" + catalog + ") in " + s.label()
+					+ (tr.isEmpty() ? "" : " (transport " + tr + ")") + ".");
+		}
 		boolean force = in.has("force") && in.get("force").isJsonPrimitive() && in.get("force").getAsBoolean()
 				|| uri.startsWith(AdtTableIndex.COLLECTION + "/"); // nothing uses an index by name
 		if (!force) {
@@ -2688,6 +2782,16 @@ public final class AdtToolProvider implements ToolProvider {
 		boolean withTasks = flag(in, "with_tasks", false);
 		switch (action(in)) {
 		case "create" -> {
+			String type = Json.str(in, "request_type");
+			type = type == null || type.isBlank() ? "K" : type.trim().toUpperCase(Locale.ROOT);
+			if (type.equals("W")) {
+				return ToolResult.ok(AdtManage.createCustomizingRequest(c, Json.str(in, "description"),
+						Json.str(in, "package"), Json.str(in, "transport_layer"), Json.str(in, "target"), cancel)
+						+ " in " + s.label() + ".");
+			}
+			if (!type.equals("K")) {
+				return ToolResult.error("request_type is K (workbench, default) or W (customizing).");
+			}
 			String id = AdtManage.createTransport(c, Json.str(in, "description"), Json.str(in, "package"),
 					Json.str(in, "transport_layer"), Json.str(in, "target"), cancel);
 			return ToolResult.ok("Created transport request " + id + " in " + s.label() + ".");
@@ -2879,6 +2983,19 @@ public final class AdtToolProvider implements ToolProvider {
 		}
 		String name = rawName.trim().toUpperCase(Locale.ROOT);
 		switch (action(in)) {
+		case "generate_service" -> {
+			AdtServiceGenerator.Result r;
+			try {
+				r = AdtServiceGenerator.generate(c, Json.str(in, "generator"), name, Json.str(in, "package"),
+						Json.str(in, "transport"), Json.str(in, "changes"), s.language(), flag(in, "dry_run", false),
+						cancel);
+			} finally {
+				if (!flag(in, "dry_run", false)) {
+					inactive.remove(s.destinationId());
+				}
+			}
+			return r.error() ? ToolResult.error(r.text()) : ToolResult.ok(r.text());
+		}
 		case "generate_handlers" -> {
 			String classUri = AdtObjectRef.uriFor(name, "CLAS");
 			String main = c.readSource(classUri, null, cancel);
@@ -3398,12 +3515,27 @@ public final class AdtToolProvider implements ToolProvider {
 	private ToolResult writeSource(JsonObject in, CancelToken cancel) throws IOException {
 		AdtSystem s = system(in);
 		AdtClient c = client(s);
+		if (Json.str(in, "source") == null && !in.has("old_text")) {
+			return ToolResult.error("Give 'source', or 'old_text' and 'new_text'.");
+		}
 		AdtObjectRef ref = resolve(c, in, cancel);
 		String uri = AdtObjectRef.objectUri(ref.uri());
+		AdtServerDriven.Type sdo = AdtServerDriven.ofUri(uri);
+		String catalog = AdtApiCatalog.typeOfUri(uri);
+		if (catalog != null) {
+			if (in.has("old_text") || Json.str(in, "method") != null) {
+				return ToolResult.error(catalog + " takes 'source' as JSON: the read, or only the fields to change.");
+			}
+			JsonObject def = AdtApiCatalog.definition(catalog, Json.str(in, "source"), false);
+			return ToolResult.ok(saveCatalog(s, c, catalog, ref.name(), uri, def, Json.str(in, "transport"), cancel));
+		}
+		if (in.has("old_text") && (uri.startsWith(AdtKtd.COLLECTION + "/") || sdo != null)) {
+			return ToolResult.error("'old_text' works for ABAP, table and CDS sources; give the complete 'source' for "
+					+ ref.name() + ".");
+		}
 		if (uri.startsWith(AdtKtd.COLLECTION + "/")) {
 			return writeKtd(s, c, ref, uri, in, cancel);
 		}
-		AdtServerDriven.Type sdo = AdtServerDriven.ofUri(uri);
 		if (sdo != null) {
 			return writeServerDriven(s, c, sdo, ref.name(), uri, in, cancel);
 		}
@@ -3411,7 +3543,21 @@ public final class AdtToolProvider implements ToolProvider {
 		String source = Json.str(in, "source");
 		String method = Json.str(in, "method");
 		String current = null;
-		if (method != null && !method.isBlank()) {
+		String expected = null;
+		if (in.has("old_text")) {
+			if (source != null || method != null && !method.isBlank()) {
+				return ToolResult.error("Give either 'old_text' with 'new_text', or 'source' (optionally with 'method').");
+			}
+			// read fresh: the text is checked again under the lock before saving
+			c.invalidate(uri);
+			current = c.readSource(uri, include, cancel);
+			try {
+				source = AbapEdit.replaceOnce(current, Json.str(in, "old_text"), Json.str(in, "new_text"));
+			} catch (AbapEdit.NoUniqueMatch e) {
+				return ToolResult.error("Not saved: " + e.getMessage());
+			}
+			expected = current;
+		} else if (method != null && !method.isBlank()) {
 			current = c.readSource(uri, include, cancel);
 			Optional<String> updated = AbapEdit.replaceMethod(current, method, source == null ? "" : source);
 			if (updated.isEmpty()) {
@@ -3445,7 +3591,7 @@ public final class AdtToolProvider implements ToolProvider {
 		}
 		String tr;
 		try (AdtTransport.Session session = backend.stateful(s.destinationId())) {
-			tr = AdtClient.writeSource(session, uri, include, source, Json.str(in, "transport"), cancel);
+			tr = AdtClient.writeSource(session, uri, include, source, Json.str(in, "transport"), expected, cancel);
 		} finally {
 			c.invalidate(uri);
 			inactive.remove(s.destinationId());
@@ -3456,7 +3602,8 @@ public final class AdtToolProvider implements ToolProvider {
 						lintTarget(s, c, cancel), pre == null ? null : pre.after(), cancel)
 				: syntaxAfterWrite(c, uri, cancel)
 						+ (kind.equals("DDLS") ? cdsChecks(source, lintTarget(s, c, cancel)) : "");
-		return ToolResult.ok("Saved " + (oneMethod ? "method " + method.toUpperCase(Locale.ROOT) + " of " : "")
+		return ToolResult.ok("Saved " + (expected != null ? "the replaced text in " : "")
+				+ (oneMethod ? "method " + method.toUpperCase(Locale.ROOT) + " of " : "")
 				+ ref.name() + " in " + s.label() + (tr.isEmpty() ? "" : " (transport " + tr + ")") + ". Not activated yet."
 				+ checks);
 	}
@@ -3585,6 +3732,27 @@ public final class AdtToolProvider implements ToolProvider {
 		AdtServerDriven.Type sdo = AdtServerDriven.type(type);
 		if (sdo != null) {
 			return createServerDriven(s, c, sdo, in, cancel);
+		}
+		String catalog = AdtApiCatalog.type(type);
+		if (catalog != null) {
+			JsonObject def = AdtApiCatalog.definition(catalog, Json.str(in, "source") == null ? "{}" : Json.str(in, "source"),
+					true);
+			String upper = name.trim().toUpperCase(Locale.ROOT);
+			String pk = pkg.trim().toUpperCase(Locale.ROOT);
+			String query = transport == null || transport.isBlank() ? "" : "?corrNr=" + AdtClient.enc(transport.trim());
+			AdtObjectRef ref = c.create(new AdtDdic.CreateRequest(AdtApiCatalog.collection(catalog),
+					AdtApiCatalog.createXml(catalog, upper, pk, Json.str(in, "description"), def), AdtApiCatalog.BLUES_V1,
+					query, AdtApiCatalog.uri(catalog, upper), catalog), upper, pk, Json.str(in, "description"), cancel);
+			String done = "Created " + upper + " (" + catalog + ") in package " + pk + " on " + s.label() + ".";
+			if (!AdtApiCatalog.needsSave(catalog, def)) {
+				return ToolResult.ok(done + " SAP saves it active.");
+			}
+			try {
+				return ToolResult.ok(done + " " + saveCatalog(s, c, catalog, upper, ref.uri(), def, transport, cancel));
+			} catch (AdtException e) {
+				return ToolResult.error(done + " Setting the other fields failed: " + e.getMessage() + "\nRead it and "
+						+ "write the fields with adt_write_source; do not create it again.");
+			}
 		}
 		List<AdtBadi.Entry> badis = type.equals("ENHO") ? badisToCreate(c, name, in, cancel) : List.of();
 		String language = Json.str(in, "language");
@@ -3926,9 +4094,6 @@ public final class AdtToolProvider implements ToolProvider {
 	 */
 	private ToolResult createServerDriven(AdtSystem s, AdtClient c, AdtServerDriven.Type t, JsonObject in,
 			CancelToken cancel) throws IOException {
-		if (t.readOnly()) {
-			return ToolResult.error("Bella only reads " + t.code() + " (" + t.label() + ").");
-		}
 		String name = Json.str(in, "name").trim().toUpperCase(Locale.ROOT);
 		String pkg = Json.str(in, "package") == null ? "" : Json.str(in, "package").trim().toUpperCase(Locale.ROOT);
 		if (t.code().equals("TABL/DTI")) {
@@ -3946,8 +4111,10 @@ public final class AdtToolProvider implements ToolProvider {
 		if (t.code().equals("APLO") && name.length() > 20) {
 			return ToolResult.error("Application log objects have at most 20 characters. Nothing was created.");
 		}
+		String schemaNote = "";
 		if (hasSource) {
 			AdtServerDriven.checkSource(t, source);
+			schemaNote = AdtServerDriven.checkSchema(c, t, t.collection() + "/$new", name, source, cancel);
 		}
 		String body = AdtServerDriven.createXml(t, name, Json.str(in, "description"), pkg, source);
 		String query = transport == null || transport.isBlank() ? "" : "?corrNr=" + AdtClient.enc(transport.trim());
@@ -3976,14 +4143,13 @@ public final class AdtToolProvider implements ToolProvider {
 			}
 		}
 		return ToolResult.ok("Created " + name + " (" + t.code() + ", " + t.label() + ") in package " + pkg + " on "
-				+ s.label() + "." + (hasSource ? " Source written." : "") + state);
+				+ s.label() + "." + (hasSource ? " Source written." : "") + state
+				+ (t.code().equals("NONT") ? " Activate its SAP object type (RONT) before a root node type." : "")
+				+ schemaNote);
 	}
 
 	private ToolResult writeServerDriven(AdtSystem s, AdtClient c, AdtServerDriven.Type t, String name, String uri,
 			JsonObject in, CancelToken cancel) throws IOException {
-		if (t.readOnly()) {
-			return ToolResult.error("Bella only reads " + t.code() + " (" + t.label() + ").");
-		}
 		String source = Json.str(in, "source");
 		if (source == null || source.isBlank()) {
 			return ToolResult.error("Give 'source', the " + (t.json() ? "AFF JSON" : "CDS source") + " of " + name + ".");
@@ -3992,6 +4158,7 @@ public final class AdtToolProvider implements ToolProvider {
 			return ToolResult.error(t.code() + " has one source; 'method' and 'include' do not apply.");
 		}
 		AdtServerDriven.checkSource(t, source);
+		String schemaNote = AdtServerDriven.checkSchema(c, t, uri, name, source, cancel);
 		String tr;
 		try (AdtTransport.Session session = backend.stateful(s.destinationId())) {
 			tr = AdtClient.writeSourceAs(session, uri, source, AdtServerDriven.sourceType(t), Json.str(in, "transport"),
@@ -4002,7 +4169,21 @@ public final class AdtToolProvider implements ToolProvider {
 		}
 		return ToolResult.ok("Saved " + name + " (" + t.code() + ") in " + s.label()
 				+ (tr.isEmpty() ? "" : " (transport " + tr + ")")
-				+ (t.code().equals("APLO") ? ". Active at once." : ". Not activated yet."));
+				+ (t.code().equals("APLO") ? ". Active at once." : ". Not activated yet.") + schemaNote);
+	}
+
+	/** The fields of an API package or assignment, set in SAP's document read under the lock; saved active. */
+	private String saveCatalog(AdtSystem s, AdtClient c, String type, String name, String uri, JsonObject def,
+			String transport, CancelToken cancel) throws IOException {
+		String tr;
+		try (AdtTransport.Session session = backend.stateful(s.destinationId())) {
+			tr = AdtClient.writeLocked(session, uri, transport, cancel, xml -> AdtApiCatalog.apply(type, xml, def), uri,
+					AdtApiCatalog.BLUES_V1);
+		} finally {
+			c.invalidate(uri);
+		}
+		return "Saved " + name.toUpperCase(Locale.ROOT) + " (" + type + ") in " + s.label()
+				+ (tr.isEmpty() ? "" : " (transport " + tr + ")") + "; SAP saves it active.";
 	}
 
 	/** The Markdown of a knowledge transfer document, written into the envelope SAP returns. */
@@ -4072,7 +4253,11 @@ public final class AdtToolProvider implements ToolProvider {
 		String names = String.join(", ", refs.stream()
 				.map(r -> AdtClient.TEXT_POOL.equals(r.type()) ? "text pool of " + r.name() : r.name()).toList());
 		if (errors) {
-			return ToolResult.error("Activation failed for " + names + ":\n" + format(msgs));
+			StringBuilder diag = new StringBuilder();
+			for (AdtObjectRef r : refs) {
+				diag.append(tablDiagnostic(c, r, msgs, cancel));
+			}
+			return ToolResult.error("Activation failed for " + names + ":\n" + format(msgs) + diag);
 		}
 		for (AdtObjectRef r : refs) {
 			if (!r.uri().startsWith(AdtTableIndex.COLLECTION + "/")) {
@@ -4111,6 +4296,47 @@ public final class AdtToolProvider implements ToolProvider {
 	 * Whether a message of an activation may be about {@code r}: it points to
 	 * it, to no object, or to none of the other activated objects.
 	 */
+	private static final Pattern TABL_URI = Pattern.compile("(?i)/sap/bc/adt/ddic/(tables|structures)/[^/?#]+");
+	private static final Pattern START_COLUMN = Pattern.compile("#start=\\d+,(\\d+)");
+
+	/**
+	 * After a failed activation of a table or structure, SAP's check of the
+	 * inactive version: the activation of a component with a missing type only
+	 * says that the nametab cannot be generated, the check names the field with
+	 * line and column (as ARC-1). Messages the activation already reported are
+	 * left out; empty when the check adds nothing, a note when it cannot run.
+	 */
+	static String tablDiagnostic(AdtClient c, AdtObjectRef r, List<AdtClient.Message> activation, CancelToken cancel) {
+		if (!TABL_URI.matcher(r.uri()).matches()) {
+			return "";
+		}
+		List<AdtClient.Message> check;
+		try {
+			check = c.syntaxCheck(r.uri(), null, true, cancel);
+		} catch (IOException e) {
+			return "Note: the DDIC check of the inactive " + r.name()
+					+ " could not run, so only the activation messages above are available.\n";
+		}
+		Set<String> reported = new HashSet<>();
+		activation.forEach(m -> reported.add(normalized(m.text())));
+		Set<String> seen = new LinkedHashSet<>();
+		for (AdtClient.Message m : check) {
+			String text = normalized(m.text());
+			if (!m.severity().equals("Error") || text.isEmpty() || reported.contains(text)) {
+				continue;
+			}
+			Matcher col = START_COLUMN.matcher(m.uri() == null ? "" : m.uri());
+			String at = m.line() <= 0 ? "" : col.find() ? "[line " + m.line() + ", column " + col.group(1) + "] "
+					: "[line " + m.line() + "] ";
+			seen.add("- " + at + m.text().trim());
+		}
+		return seen.isEmpty() ? "" : "DDIC check of the inactive " + r.name() + ":\n" + String.join("\n", seen) + "\n";
+	}
+
+	private static String normalized(String text) {
+		return text == null ? "" : text.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+	}
+
 	static boolean about(AdtClient.Message m, AdtObjectRef r, List<AdtObjectRef> refs) {
 		String u = sameUri(m.uri());
 		if (u.isEmpty() || u.equals(sameUri(r.uri()))) {
@@ -4213,7 +4439,7 @@ public final class AdtToolProvider implements ToolProvider {
 		}
 		case "application_log" -> {
 			return ToolResult.ok(AdtAppLog.read(client(system(in)), Json.str(in, "log_number"),
-					Json.integer(in, "max_rows", 50), Json.integer(in, "offset", 0), cancel));
+					Json.integer(in, "max_rows", 50), Json.integer(in, "offset", 0), Json.str(in, "severities"), cancel));
 		}
 		default -> {
 			return ToolResult.error("action is rows (default), long_text or application_log.");

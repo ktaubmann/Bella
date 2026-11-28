@@ -96,18 +96,45 @@ class AdtSpecialObjectsTest {
 	}
 
 	@Test
-	void maintenanceObjectIsReadOnly() {
+	void maintenanceObjectIsWrittenAfterSapsSchema() {
+		List<String> puts = new ArrayList<>();
+		String schema = "{\"type\":\"object\",\"properties\":{\"formatVersion\":{\"type\":\"string\",\"const\":\"1\"},"
+				+ "\"header\":{\"type\":\"object\",\"properties\":{\"description\":{\"type\":\"string\",\"maxLength\":10}},"
+				+ "\"additionalProperties\":false},\"generalInformation\":{\"type\":\"object\",\"properties\":{\"transportCategory\":"
+				+ "{\"type\":\"string\",\"enum\":[\"customizing\",\"noTransport\"]}}}}}";
 		FakeAdt adt = system()
+				.route("GET /sap/bc/adt/bct/smbctyp/zbc_x/schema", r -> new AdtResponse(200, "application/json", schema))
 				.route("GET /sap/bc/adt/bct/smbctyp/zbc_x/source/main", r -> new AdtResponse(200, "application/json",
 						"{\"formatVersion\":\"1\"}"))
 				.route("GET /sap/bc/adt/bct/smbctyp/zbc_x", r -> FakeAdt.ok("<blue:blueSource "
 						+ "xmlns:blue=\"http://www.sap.com/wbobj/blue\" xmlns:adtcore=\"http://www.sap.com/adt/core\" "
-						+ "adtcore:name=\"ZBC_X\" adtcore:type=\"SMBC/TYP\"/>"));
+						+ "adtcore:name=\"ZBC_X\" adtcore:type=\"SMBC/TYP\"><adtcore:packageRef adtcore:name=\"$TMP\"/>"
+						+ "</blue:blueSource>"))
+				.route("POST /sap/bc/adt/bct/smbctyp/zbc_x?_action=LOCK", r -> FakeAdt.ok(
+						"<DATA><LOCK_HANDLE>H</LOCK_HANDLE><CORRNR></CORRNR><IS_LOCAL>X</IS_LOCAL></DATA>"))
+				.route("PUT /sap/bc/adt/bct/smbctyp/zbc_x/source/main", r -> {
+					puts.add(r.body());
+					return FakeAdt.ok("");
+				})
+				.route("POST /sap/bc/adt/bct/smbctyp/zbc_x?_action=UNLOCK", r -> FakeAdt.ok(""));
 		ToolResult r = read(adt, "{\"name\":\"ZBC_X\",\"type\":\"SMBC\"}");
-		assertTrue(r.content().startsWith("SMBC ZBC_X (business configuration maintenance object). Source (AFF JSON, read "
-				+ "only in Bella):\n{"), r.content());
-		ToolResult create = new AdtToolProvider(adt, () -> "dev").call("adt_create_object", Json.parseObject(
-				"{\"name\":\"ZBC_Y\",\"type\":\"SMBC\",\"description\":\"x\",\"package\":\"$TMP\"}"), CancelToken.NONE);
-		assertTrue(create.isError() && create.content().contains("Bella only reads SMBC"), create.content());
+		assertTrue(r.content().startsWith("SMBC ZBC_X (business configuration maintenance object), package $TMP. Source "
+				+ "(AFF JSON; change it with adt_write_source):\n{"), r.content());
+		AdtToolProvider p = new AdtToolProvider(adt, () -> "dev");
+		ToolResult bad = p.call("adt_write_source", Json.parseObject("{\"name\":\"ZBC_X\",\"type\":\"SMBC\",\"source\":"
+				+ "\"{\\\"formatVersion\\\":\\\"2\\\",\\\"header\\\":{\\\"description\\\":\\\"far too long\\\","
+				+ "\\\"x\\\":1},\\\"generalInformation\\\":{\\\"transportCategory\\\":\\\"other\\\"}}\"}"),
+				CancelToken.NONE);
+		assertTrue(bad.isError(), bad.content());
+		assertTrue(bad.content().contains("does not match SAP's schema for SMBC; nothing was written:\n"
+				+ "- /formatVersion: expected \"1\"\n- /header/description: longer than 10 UTF-16 code units\n"
+				+ "- /header: unknown property \"x\"\n- /generalInformation/transportCategory: \"other\" is not allowed. "
+				+ "Allowed values: customizing, noTransport"), bad.content());
+		assertTrue(puts.isEmpty());
+		ToolResult ok = p.call("adt_write_source", Json.parseObject("{\"name\":\"ZBC_X\",\"type\":\"SMBC\",\"source\":"
+				+ "\"{\\\"formatVersion\\\":\\\"1\\\",\\\"generalInformation\\\":{\\\"transportCategory\\\":"
+				+ "\\\"customizing\\\"}}\"}"), CancelToken.NONE);
+		assertFalse(ok.isError(), ok.content());
+		assertEquals(1, puts.size());
 	}
 }
