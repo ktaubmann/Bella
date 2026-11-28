@@ -100,8 +100,24 @@ public final class AdtClient {
 		return sb.toString();
 	}
 
+	/**
+	 * Refuses a path with a dot segment ({@code .} or {@code ..}, also
+	 * percent-encoded): a name or id that became one would address another
+	 * resource than the request means (as ARC-1's HTTP layer refuses them).
+	 */
+	static void refuseDotSegments(String path) throws AdtException {
+		int q = path.indexOf('?');
+		for (String segment : (q < 0 ? path : path.substring(0, q)).split("/", -1)) {
+			String s = segment.replaceAll("(?i)%2e", ".");
+			if (s.equals(".") || s.equals("..")) {
+				throw new AdtException(400, "Refused a request path with a dot segment: " + path);
+			}
+		}
+	}
+
 	/** Sends a request and writes method, path, status and duration to Bella's log. */
 	static AdtResponse exchange(AdtTransport t, AdtRequest r, CancelToken cancel) throws IOException {
+		refuseDotSegments(r.path());
 		long start = System.nanoTime();
 		String what = (t.isStateful() ? "[stateful] " : "") + r.method() + " " + r.path();
 		Log.debug(AREA, () -> r.body() == null ? what : what + " body:\n" + Log.clip(withoutBase64(r.body()), 4_000));
@@ -849,7 +865,8 @@ public final class AdtClient {
 
 	/** Formatted text of a short dump, as ST22 shows it. */
 	public String dumpText(String id, CancelToken cancel) throws IOException {
-		String segment = id.trim().contains("%") ? id.trim() : enc(id.trim()).replace("+", "%20");
+		String raw = id == null ? "" : id.trim().replaceFirst("^.*/runtime/dumps?/", "");
+		String segment = AdtDiagnostics.pathSegments(raw, false, "dump id");
 		return send(AdtRequest.get("/sap/bc/adt/runtime/dump/" + segment + "/formatted", "text/plain"), cancel).body();
 	}
 

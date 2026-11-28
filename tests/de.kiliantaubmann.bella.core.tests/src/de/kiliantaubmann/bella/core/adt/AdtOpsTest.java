@@ -2,6 +2,7 @@ package de.kiliantaubmann.bella.core.adt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -80,6 +81,63 @@ class AdtOpsTest {
 		assertTrue(missing.isError() && missing.content().contains("Not available on this system (/sap/bc/adt/gw/errorlog)"),
 				missing.content());
 		assertTrue(call(p, "adt_diagnose", "{\"action\":\"gateway_errors\",\"id\":\"../x\"}").isError());
+	}
+
+	private static String q(String s) {
+		return new com.google.gson.JsonPrimitive(s).toString();
+	}
+
+	/** Ids from the model cannot address other ADT resources (as ARC-1's GHSA-r7hv-jxhp-8xh8). */
+	@Test
+	void diagnoseIdsStayInTheirCollection() {
+		FakeAdt adt = adt()
+				.route("GET /sap/bc/adt/runtime/dump/20260327150000host_A4H_00%20%20%20ADMIN%20001%2005/formatted",
+						r -> new AdtResponse(200, "text/plain", "Runtime error x"))
+				.route("GET /sap/bc/adt/runtime/traces/abaptraces/T1/hitlist", r -> FakeAdt.ok("<hitlist/>"))
+				.route("GET /sap/bc/adt/gw/errorlog/Frontend/E1", r -> new AdtResponse(200, "text/html", "<p>Error E1</p>"));
+		AdtToolProvider p = new AdtToolProvider(adt, () -> "dev");
+
+		// the id as the dump list shows it, as an atom id and plain all reach the same dump
+		for (String id : List.of("20260327150000host_A4H_00%20%20%20ADMIN%20001%2005",
+				"/sap/bc/adt/vit/runtime/dumps/20260327150000host_A4H_00%20%20%20ADMIN%20001%2005",
+				"20260327150000host_A4H_00   ADMIN 001 05")) {
+			assertEquals("Runtime error x", call(p, "adt_diagnose",
+					"{\"action\":\"short_dumps\",\"id\":" + q(id) + "}").content(), id);
+		}
+		assertEquals("Error E1", call(p, "adt_diagnose",
+				"{\"action\":\"gateway_errors\",\"id\":\"/sap/bc/adt/gw/errorlog/Frontend/E1\"}").content());
+		ToolResult trace = call(p, "adt_diagnose", "{\"action\":\"traces\",\"id\":\"T1\"}");
+		assertFalse(trace.isError(), trace.content());
+		int before = adt.log.size();
+
+		List<String> bad = List.of("../../oo/classes/zcl_a", "x%2F..%2F..%2Foo%2Fclasses%2Fzcl_a", "%2e%2e", "%2E%2E%2Fx",
+				"a/b", "x?y", "x%3Fy", "x%23y", "x%5C..", "x\\y", "x%00y", "%zz");
+		for (String id : bad) {
+			String quoted = q(id);
+			ToolResult dump = call(p, "adt_diagnose", "{\"action\":\"short_dumps\",\"id\":" + quoted + "}");
+			assertTrue(dump.isError() && dump.content().contains("Invalid dump id"), id + ": " + dump.content());
+			assertTrue(call(p, "adt_diagnose", "{\"action\":\"traces\",\"id\":" + quoted + "}").isError(), id);
+		}
+		for (String id : List.of("../x", "Frontend/..", "Frontend/%2e%2e/%2e%2e/oo", "Frontend//E1", "E1?x=1", "E1%3Fx", "a\\b")) {
+			assertTrue(call(p, "adt_diagnose", "{\"action\":\"gateway_errors\",\"id\":" + q(id) + "}")
+					.isError(), id);
+		}
+		assertEquals(before, adt.log.size(), "no request for a refused id: " + adt.log.subList(before, adt.log.size()));
+	}
+
+	@Test
+	void requestPathsWithDotSegmentsAreRefused() throws Exception {
+		for (String path : List.of("/sap/bc/adt/ddic/ddl/createstatements/..", "/sap/bc/adt/oo/classes/./x",
+				"/sap/bc/adt/x/%2e%2E/y", "/sap/bc/adt/x/.%2e?a=1")) {
+			assertThrows(AdtException.class, () -> AdtClient.refuseDotSegments(path), path);
+		}
+		AdtClient.refuseDotSegments("/sap/bc/adt/oo/classes/zcl_a.b/source/main?version=..");
+		AdtClient.refuseDotSegments("/sap/bc/adt/runtime/dump/a..b%2Ec/formatted");
+
+		FakeAdt adt = adt();
+		AdtToolProvider p = new AdtToolProvider(adt, () -> "dev");
+		call(p, "adt_read_source", "{\"name\":\"..\",\"type\":\"CLAS\"}");
+		assertTrue(adt.log.stream().noneMatch(l -> l.matches(".*/\\.\\.(/.*|\\?.*)?")), adt.log.toString());
 	}
 
 	@Test

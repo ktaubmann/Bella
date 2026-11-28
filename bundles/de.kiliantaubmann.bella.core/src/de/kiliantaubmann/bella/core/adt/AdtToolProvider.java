@@ -2523,10 +2523,8 @@ public final class AdtToolProvider implements ToolProvider {
 		}
 		case "gateway_errors" -> {
 			if (id != null && !id.isBlank()) {
-				String path = id.startsWith("/sap/bc/adt/gw/errorlog/") ? id : "/sap/bc/adt/gw/errorlog/" + id.trim();
-				if (path.contains("..") || path.contains("?")) {
-					return ToolResult.error("Invalid gateway error id.");
-				}
+				String path = "/sap/bc/adt/gw/errorlog/" + AdtDiagnostics.pathSegments(
+						id.trim().replaceFirst("^/sap/bc/adt/gw/errorlog/", ""), true, "gateway error id");
 				String html = AdtDiagnostics.get(c, path, "text/html, application/xhtml+xml, application/xml;q=0.5", cancel);
 				return ToolResult.ok(AdtDiagnostics.cut(html.replaceAll("(?s)<script.*?</script>", "")
 						.replaceAll("<[^>]+>", " ").replaceAll("&nbsp;", " ").replaceAll("[ \\t]+", " ")
@@ -2541,10 +2539,7 @@ public final class AdtToolProvider implements ToolProvider {
 				return ToolResult.ok(AdtDiagnostics.atom(AdtDiagnostics.get(c, AdtDiagnostics.TRACES,
 						AdtDiagnostics.FEED, cancel), max));
 			}
-			String traceId = id.trim().replaceFirst("^.*/abaptraces/", "");
-			if (!traceId.matches("[A-Za-z0-9_%.,-]+") || traceId.contains("..")) {
-				return ToolResult.error("Invalid trace id.");
-			}
+			String traceId = AdtDiagnostics.pathSegments(id.trim().replaceFirst("^.*/abaptraces/", ""), false, "trace id");
 			String part = Json.str(in, "part");
 			String sub = part == null || part.isBlank() ? "hitlist" : part.trim().toLowerCase(Locale.ROOT);
 			sub = switch (sub) {

@@ -235,6 +235,40 @@ final class AdtDiagnostics {
 		};
 	}
 
+	/**
+	 * An id from a tool argument as path segments of an ADT URL, so that it cannot
+	 * address another resource (as ARC-1 fixed in GHSA-r7hv-jxhp-8xh8). The id is
+	 * percent-decoded once and refused if it then holds a dot segment, a query,
+	 * a fragment, a backslash or a control character, or a slash where only one
+	 * segment is allowed; each segment is encoded again, so what SAP decodes is
+	 * exactly the checked id.
+	 *
+	 * @param id       the id as given, plain or as it appears in an ADT URL
+	 * @param segments whether the id may consist of several segments
+	 * @param what     what the id names, for the error
+	 */
+	static String pathSegments(String id, boolean segments, String what) throws AdtException {
+		String raw = id == null ? "" : id.trim();
+		String decoded;
+		try {
+			// '+' stays a plus: only percent escapes are decoded
+			decoded = java.net.URLDecoder.decode(raw.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
+		} catch (IllegalArgumentException e) {
+			throw new AdtException(400, "Invalid " + what + ": " + raw);
+		}
+		boolean bad = decoded.isBlank() || decoded.contains("..") || decoded.matches("(?s).*[?#\\\\\\p{Cntrl}].*")
+				|| !segments && decoded.contains("/");
+		List<String> out = new ArrayList<>();
+		for (String part : decoded.split("/", -1)) {
+			bad |= part.isEmpty() || part.equals(".");
+			out.add(AdtClient.enc(part).replace("+", "%20"));
+		}
+		if (bad) {
+			throw new AdtException(400, "Invalid " + what + ": " + raw);
+		}
+		return String.join("/", out);
+	}
+
 	/** Path of a trace request to cancel; only ids below the requests collection are accepted. */
 	static String traceRequestPath(String id) throws AdtException {
 		String prefix = TRACES + "/requests/";
