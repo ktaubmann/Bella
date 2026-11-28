@@ -556,7 +556,6 @@ public class BellaPlugin extends AbstractUIPlugin {
 		return adtTracker == null ? null : adtTracker.getService();
 	}
 
-	/** Bella's MCP server for other programs on this machine. */
 	/**
 	 * Runs the task on the UI thread and waits for it; on the calling thread when
 	 * that is the UI thread or the workbench is not running.
@@ -581,6 +580,7 @@ public class BellaPlugin extends AbstractUIPlugin {
 		return result.get();
 	}
 
+	/** Bella's MCP server for other programs on this machine. */
 	public ExternalMcp externalMcp() {
 		return externalMcp;
 	}

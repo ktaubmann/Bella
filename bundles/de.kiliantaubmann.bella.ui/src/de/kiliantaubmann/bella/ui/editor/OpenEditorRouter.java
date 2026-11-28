@@ -46,6 +46,21 @@ import de.kiliantaubmann.bella.ui.Messages;
  */
 public final class OpenEditorRouter implements WriteGuard {
 
+	/** A source write or code edit whose object is open in an editor. */
+	@Override
+	public boolean writesIntoEditor(ToolSpec tool, JsonObject input) {
+		if (!"adt_edit_code".equals(tool.name()) && !ObjectTarget.isSourceWrite(tool, input)) {
+			return false;
+		}
+		Optional<ObjectTarget> target = ObjectTarget.fromToolInput(input);
+		if (target.isEmpty()) {
+			return false;
+		}
+		AtomicReference<Boolean> open = new AtomicReference<>(false);
+		Display.getDefault().syncExec(() -> open.set(findOpenEditor(target.get()) != null));
+		return open.get();
+	}
+
 	@Override
 	public Optional<ToolResult> intercept(ToolSpec tool, JsonObject input) {
 		List<ObjectTarget> activated = ObjectTarget.activationTargets(tool, input);

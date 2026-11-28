@@ -4305,10 +4305,6 @@ public final class AdtToolProvider implements ToolProvider {
 				+ (atc ? "\n\n" + atcAfterActivation(c, refs, cancel) : ""));
 	}
 
-	/**
-	 * Whether a message of an activation may be about {@code r}: it points to
-	 * it, to no object, or to none of the other activated objects.
-	 */
 	private static final Pattern TABL_URI = Pattern.compile("(?i)/sap/bc/adt/ddic/(tables|structures)/[^/?#]+");
 	private static final Pattern START_COLUMN = Pattern.compile("#start=\\d+,(\\d+)");
 
@@ -4350,6 +4346,10 @@ public final class AdtToolProvider implements ToolProvider {
 		return text == null ? "" : text.replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
 	}
 
+	/**
+	 * Whether a message of an activation may be about {@code r}: it points to
+	 * it, to no object, or to none of the other activated objects.
+	 */
 	static boolean about(AdtClient.Message m, AdtObjectRef r, List<AdtObjectRef> refs) {
 		String u = sameUri(m.uri());
 		if (u.isEmpty() || u.equals(sameUri(r.uri()))) {

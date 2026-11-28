@@ -200,6 +200,47 @@ class ToolExecutorTest {
 	}
 
 	@Test
+	void forOtherProgramsSuggestModeRefusesWithoutAskingWhenNoEditorIsOpen() {
+		Recording provider = new Recording();
+		ToolRegistry registry = new ToolRegistry();
+		registry.addProvider(provider);
+		registry.refresh(e -> {
+		});
+		WriteGuard editor = new WriteGuard() {
+			@Override
+			public Optional<ToolResult> intercept(ToolSpec tool, JsonObject input) {
+				return input.has("open") ? Optional.of(ToolResult.ok("proposed in the editor")) : Optional.empty();
+			}
+
+			@Override
+			public boolean writesIntoEditor(ToolSpec tool, JsonObject input) {
+				return input.has("open");
+			}
+		};
+		List<String> confirmations = new ArrayList<>();
+		ToolExecutor executor = new ToolExecutor(registry,
+				() -> ToolPolicy.defaults().withMode(ChatMode.SUGGEST).confirmingChanges(),
+				(tool, input) -> confirmations.add(tool.name()), editor);
+		// not open: refused, and the developer is not asked for something that cannot run
+		ToolResult r = executor.run(new ToolCall("1", "adt_write_source", new JsonObject(), "{}", null),
+				ToolExecutor.Observer.NONE, CancelToken.NONE);
+		assertTrue(r.isError());
+		assertTrue(confirmations.isEmpty());
+		r = executor.run(new ToolCall("2", "adt_activate", new JsonObject(), "{}", null), ToolExecutor.Observer.NONE,
+				CancelToken.NONE);
+		assertTrue(r.isError());
+		assertTrue(confirmations.isEmpty());
+		// open: asked first, then written into the editor
+		JsonObject open = new JsonObject();
+		open.addProperty("open", true);
+		r = executor.run(new ToolCall("3", "adt_write_source", open, "{\"open\":true}", null),
+				ToolExecutor.Observer.NONE, CancelToken.NONE);
+		assertEquals("proposed in the editor", r.content());
+		assertEquals(List.of("adt_write_source"), confirmations);
+		assertTrue(provider.inputs.isEmpty());
+	}
+
+	@Test
 	void suggestModeWritesOnlyIntoTheOpenEditor() {
 		Recording provider = new Recording();
 		ToolRegistry registry = new ToolRegistry();

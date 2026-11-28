@@ -213,6 +213,11 @@ public final class ToolExecutor {
 		// first, also one that only lands in an editor.
 		boolean askFirst = rules.confirmsChanges() && decision == ToolPolicy.Decision.CONFIRM;
 		Optional<ToolProvider> owner = tools.providerOf(tool.name());
+		if (askFirst && rules.editorOnly(tool) && !writeGuard.writesIntoEditor(tool, input)) {
+			// suggest mode would refuse the call after the developer said yes: refuse it without asking
+			Log.info(AREA, tool.name() + ": refused in suggest mode");
+			return ToolResult.error(rules.refusal(tool));
+		}
 		if (askFirst) {
 			Optional<ToolResult> stop = refuseOrConfirm(owner, tool, input, decision, cancel);
 			if (stop.isPresent()) {

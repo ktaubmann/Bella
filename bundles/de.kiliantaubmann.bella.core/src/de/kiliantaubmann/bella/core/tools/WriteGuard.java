@@ -11,8 +11,27 @@ import com.google.gson.JsonObject;
  */
 public interface WriteGuard {
 
-	WriteGuard NONE = (tool, input) -> Optional.empty();
+	WriteGuard NONE = new WriteGuard() {
+		@Override
+		public Optional<ToolResult> intercept(ToolSpec tool, JsonObject input) {
+			return Optional.empty();
+		}
+
+		@Override
+		public boolean writesIntoEditor(ToolSpec tool, JsonObject input) {
+			return false;
+		}
+	};
 
 	/** @return a result to use instead of executing the tool, or empty to execute normally */
 	Optional<ToolResult> intercept(ToolSpec tool, JsonObject input);
+
+	/**
+	 * Whether {@link #intercept} would write this call into an open editor,
+	 * without doing it; for suggest mode, where nothing else may run. A guard
+	 * that cannot tell answers {@code true}, so the call is not refused early.
+	 */
+	default boolean writesIntoEditor(ToolSpec tool, JsonObject input) {
+		return true;
+	}
 }
