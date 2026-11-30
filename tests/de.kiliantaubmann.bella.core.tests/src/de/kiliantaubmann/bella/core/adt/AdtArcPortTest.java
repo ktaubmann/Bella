@@ -55,7 +55,7 @@ class AdtArcPortTest {
 		assertEquals("-- ICURRENCY (VIEW), active\nCREATE VIEW \"ICURRENCY\" AS SELECT 1",
 				call(adt, "adt_diagnose", "{\"action\":\"cds_sql\",\"name\":\"I_CURRENCY\"}").content());
 		assertTrue(call(system(), "adt_diagnose", "{\"action\":\"cds_testcases\",\"name\":\"I_CURRENCY\"}").content()
-				.contains("SAP_BASIS 8.16"));
+				.contains("not available on this system"));
 		assertTrue(call(adt, "adt_diagnose", "{\"action\":\"cds_sql\"}").isError());
 	}
 
