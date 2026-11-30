@@ -347,14 +347,16 @@ final class AdtDiagnostics {
 	/**
 	 * SAP's suggested ABAP Unit test cases for a CDS view (CDS Test Double
 	 * Framework): one per testable semantic (the view, each calculated field,
-	 * each CAST or CASE). From SAP_BASIS 8.16 (ARC-1 {@code getCdsTestCases}).
+	 * each CAST or CASE). ARC-1 {@code getCdsTestCases}; not every system with
+	 * SAP_BASIS 8.16 has the service (S/4HANA 2025 FPS01 lacks it).
 	 */
 	static String cdsTestCases(AdtClient c, String name, CancelToken cancel) throws IOException {
 		String cds = name.trim().toUpperCase(Locale.ROOT);
 		AdtResponse r = c.exchange(AdtRequest.get(CDS_TESTCASES + "?ddlsourceName=" + AdtClient.enc(cds),
 				"application/vnd.sap.adt.aunit.dbtestdoubles.cds.testcases.v1+xml"), cancel);
 		if (r.status() == 404) {
-			throw new AdtException(404, "This system suggests no CDS test cases (the service comes with SAP_BASIS 8.16).");
+			throw new AdtException(404, "SAP's suggestions of CDS test cases are not available on this system ("
+					+ CDS_TESTCASES + "). Write the test class with the CDS Test Double Framework yourself.");
 		}
 		if (!r.ok()) {
 			throw new AdtException(r.status(), AdtErrors.message(r));
