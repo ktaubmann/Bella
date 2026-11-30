@@ -103,6 +103,19 @@ class AdtCiTest {
 	}
 
 	@Test
+	void atcResultLinkOfSapBasis816() {
+		// replaces the run of system(): 8.16 names the result by another rel and types it application/xml
+		FakeAdt adt = system(new ArrayList<>()).route("GET /sap/bc/adt/api/atc/runs/A1", r -> FakeAdt.ok(
+				"<atc:run xmlns:atc=\"http://www.sap.com/adt/atc\" xmlns:atom=\"http://www.w3.org/2005/Atom\" "
+						+ "status=\"Completed\"><atom:link href=\"/sap/bc/adt/api/atc/results/A1\" "
+						+ "rel=\"http://www.sap.com/abap/checks/atc/relations/results/displayid\" type=\"application/xml\" "
+						+ "title=\"Result\"/></atc:run>"));
+		ToolResult r = call(adt, "adt_atc_check", "{\"package\":\"ZPKG\",\"format\":\"checkstyle\"}");
+		assertFalse(r.isError(), r.content());
+		assertTrue(r.content().contains(": 2 findings, 0 errors, 1 warnings, 1 infos. Verdict: PASSED"), r.content());
+	}
+
+	@Test
 	void missingApiOrPackageRunsNothing() {
 		List<AdtRequest> posts = new ArrayList<>();
 		FakeAdt adt = new FakeAdt();

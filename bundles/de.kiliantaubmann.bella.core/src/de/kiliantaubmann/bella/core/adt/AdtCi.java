@@ -102,7 +102,7 @@ final class AdtCi {
 			Element root = AdtXml.parse(xml).getDocumentElement();
 			List<Element> progress = AdtXml.elements(root, "progress");
 			status = progress.isEmpty() ? "" : AdtXml.attr(progress.get(0), "status").trim();
-			result = resultLink(root, AUNIT_RESULTS, "run-result", "junit.run-result");
+			result = resultLink(root, AUNIT_RESULTS, List.of("run-result"), "junit.run-result");
 			String s = status.toLowerCase(Locale.ROOT);
 			if ((s.equals("completed") || s.equals("finished")) && result != null) {
 				break;
@@ -248,7 +248,8 @@ final class AdtCi {
 			String status = "run".equals(AdtDiagnostics.local(root)) ? AdtXml.attr(root, "status").trim() : "";
 			String s = status.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
 			if (s.equals("completed")) {
-				result = resultLink(root, ATC_RESULTS, "/atc/result", "atc.checkstyle");
+				// SAP_BASIS 8.16 links the result as .../atc/relations/results/displayid, typed application/xml
+				result = resultLink(root, ATC_RESULTS, List.of("/atc/result", "/atc/relations/results"), "atc.checkstyle");
 				if (result == null) {
 					return incomplete("ATC", "The completed run names no Checkstyle result.", run);
 				}
@@ -381,11 +382,12 @@ final class AdtCi {
 		return u;
 	}
 
-	/** The href of the run's result link, matched by rel or type. */
-	private static String resultLink(Element root, String prefix, String rel, String type) {
+	/** The href of the run's result link, matched by one of the rels or by type. */
+	private static String resultLink(Element root, String prefix, List<String> rels, String type) {
 		String found = null;
 		for (Element link : AdtXml.elements(root, "link")) {
-			if (AdtXml.attr(link, "rel").contains(rel) || AdtXml.attr(link, "type").contains(type)) {
+			String rel = AdtXml.attr(link, "rel");
+			if (rels.stream().anyMatch(rel::contains) || AdtXml.attr(link, "type").contains(type)) {
 				String href = canonical(AdtXml.attr(link, "href"), prefix);
 				if (href != null) {
 					if (found != null && !found.equals(href)) {
