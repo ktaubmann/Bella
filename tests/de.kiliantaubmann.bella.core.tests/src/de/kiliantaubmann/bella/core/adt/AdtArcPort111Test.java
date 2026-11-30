@@ -74,7 +74,10 @@ class AdtArcPort111Test {
 				+ "xmlns:srvb=\"http://www.sap.com/adt/ddic/ServiceBindings\" xmlns:adtcore=\"http://www.sap.com/adt/core\">"
 				+ "<srvb:services srvb:name=\"ZUI_DEMO\"><srvb:content srvb:version=\"0001\" srvb:releaseState=\"NOT_RELEASED\">"
 				+ "<srvb:serviceDefinition adtcore:uri=\"/sap/bc/adt/ddic/srvd/sources/zui_def\" adtcore:type=\"SRVD/SRV\" "
-				+ "adtcore:name=\"ZUI_DEF\"/></srvb:content></srvb:services><srvb:binding srvb:type=\"ODATA\" srvb:version=\""
+				+ "adtcore:name=\"ZUI_DEF\"/>"
+				// SAP_BASIS 8.16 nests an adtcore:content without a version
+				+ "<srvb:bindingTypeData><adtcore:content adtcore:encoding=\"base64\"/></srvb:bindingTypeData>"
+				+ "</srvb:content></srvb:services><srvb:binding srvb:type=\"ODATA\" srvb:version=\""
 				+ version + "\" srvb:category=\"" + category + "\"><srvb:implementation adtcore:name=\"ZUI_DEMO\"/>"
 				+ "</srvb:binding></srvb:serviceBinding>";
 	}
@@ -89,7 +92,7 @@ class AdtArcPort111Test {
 					assertEquals(AdtServiceInfo.BINDING_TYPE, r.headers().get("Accept"));
 					return FakeAdt.ok(binding("V4", "0"));
 				})
-				.route("GET /sap/bc/adt/businessservices/odatav4/zui_demo", r -> {
+				.route("GET /sap/bc/adt/businessservices/odatav4/ZUI_DEMO", r -> {
 					paths.add(r.path());
 					return FakeAdt.ok("<odatav4:serviceGroup odatav4:published=\"true\" adtcore:name=\"ZUI_DEMO\" "
 							+ "xmlns:odatav4=\"http://www.sap.com/categories/odatav4\" xmlns:adtcore=\"http://www.sap.com/adt/core\">"
@@ -104,15 +107,19 @@ class AdtArcPort111Test {
 		assertEquals("Service binding ZUI_DEMO: ODATA V4, UI\n\nZUI_DEMO version 0001, service definition ZUI_DEF, release "
 				+ "state NOT_RELEASED\n  published: yes\n  URL: /sap/opu/odata4/sap/zui_demo/srvd/sap/zui_demo/0001/\n"
 				+ "  entity sets:\n  - Orders (root): _Item → Items\n  - Items\n", r.content());
-		assertEquals(List.of("/sap/bc/adt/businessservices/odatav4/zui_demo?servicename=ZUI_DEMO&serviceversion=0001"
+		assertEquals(List.of("/sap/bc/adt/businessservices/odatav4/ZUI_DEMO?servicename=ZUI_DEMO&serviceversion=0001"
 				+ "&srvdname=ZUI_DEF"), paths);
 
 		FakeAdt v2 = system()
 				.route("GET /sap/bc/adt/businessservices/bindings/zui_demo", r2 -> FakeAdt.ok(binding("V2", "1")))
-				.route("GET /sap/bc/adt/businessservices/odatav2/zui_demo", r2 -> FakeAdt.ok("<odatav2:serviceList "
+				.route("GET /sap/bc/adt/businessservices/odatav2/ZUI_DEMO", r2 -> {
+					// SAP_BASIS 8.16 answers 406 without the v3 media type
+					assertEquals(AdtServiceInfo.ODATA_V2_TYPES, r2.headers().get("Accept"));
+					return FakeAdt.ok("<odatav2:serviceList "
 						+ "xmlns:odatav2=\"http://www.sap.com/categories/odatav2\"><odatav2:services odatav2:serviceId=\"ZUI_DEMO\" "
 						+ "odatav2:serviceVersion=\"0001\" odatav2:serviceUrl=\"\" odatav2:published=\"false\">"
-						+ "<serviceInfo:serviceInformation " + NS + "/></odatav2:services></odatav2:serviceList>"));
+						+ "<serviceInfo:serviceInformation " + NS + "/></odatav2:services></odatav2:serviceList>");
+				});
 		String unpublished = call(v2, "adt_read_source",
 				"{\"name\":\"ZUI_DEMO\",\"type\":\"SRVB\",\"include\":\"service_info\"}").content();
 		assertTrue(unpublished.startsWith("Service binding ZUI_DEMO: ODATA V2, Web API\n"), unpublished);
@@ -122,7 +129,7 @@ class AdtArcPort111Test {
 		// another version in the answer must not look like a service without entity sets
 		FakeAdt other = system()
 				.route("GET /sap/bc/adt/businessservices/bindings/zui_demo", r2 -> FakeAdt.ok(binding("V2", "0")))
-				.route("GET /sap/bc/adt/businessservices/odatav2/zui_demo", r2 -> FakeAdt.ok("<odatav2:serviceList "
+				.route("GET /sap/bc/adt/businessservices/odatav2/ZUI_DEMO", r2 -> FakeAdt.ok("<odatav2:serviceList "
 						+ "xmlns:odatav2=\"http://www.sap.com/categories/odatav2\"><odatav2:services odatav2:serviceId=\"ZUI_DEMO\" "
 						+ "odatav2:serviceVersion=\"0002\" odatav2:published=\"true\"/></odatav2:serviceList>"));
 		ToolResult missing = call(other, "adt_read_source",

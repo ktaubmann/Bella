@@ -76,7 +76,9 @@ final class AdtServiceInfo {
 				if (collection == null) {
 					continue;
 				}
-				String path = collection + "/" + AdtObjectRef.encodeName(bindingName) + "?servicename="
+				// the binding name in upper case: for a lower-case one SAP_BASIS 8.16 reports a
+				// published service as not published, without URL and entity sets
+				String path = collection + "/" + AdtClient.enc(bindingName.toUpperCase(Locale.ROOT)) + "?servicename="
 						+ AdtClient.enc(serviceName) + "&serviceversion=" + AdtClient.enc(serviceVersion) + "&srvdname="
 						+ AdtClient.enc(definition);
 				String accept = version.equals("V2") ? ODATA_V2_TYPES : "application/xml";
