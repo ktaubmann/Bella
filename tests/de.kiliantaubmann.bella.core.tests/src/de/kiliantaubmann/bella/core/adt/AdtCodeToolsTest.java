@@ -233,4 +233,28 @@ class AdtCodeToolsTest {
 		assertEquals("Deleted ZIF_A in S4H_100. The where-used list showed no users.", unused.content());
 		assertEquals(1, deletes.size());
 	}
+
+	/** The class relations are there at once, the where-used index of a fresh activation is not. */
+	@Test
+	void deleteRefusesWhileAClassImplementsTheInterface() {
+		List<String> deletes = new ArrayList<>();
+		List<String> sql = new ArrayList<>();
+		FakeAdt adt = adt()
+				.route("POST /sap/bc/adt/repository/informationsystem/usageReferences", r -> FakeAdt.ok(usages("ZIF_A")))
+				.route("POST /sap/bc/adt/datapreview/freestyle", r -> {
+					sql.add(r.body());
+					return FakeAdt.ok(table(new String[] { "CLSNAME" }, new String[][] { { "ZCL_USER" }, { "ZCL_USER" } }));
+				})
+				.route("DELETE /sap/bc/adt/oo/interfaces/zif_a", r -> {
+					deletes.add(r.path());
+					return FakeAdt.ok("");
+				});
+		AdtToolProvider p = new AdtToolProvider(adt, () -> "dev");
+		p.whereUsedRetryMillis = new long[] { 0, 0 };
+		ToolResult used = call(p, "adt_delete_object", "{\"name\":\"ZIF_A\",\"type\":\"INTF\"}");
+		assertTrue(used.isError() && used.content().startsWith(
+				"ZIF_A is implemented or inherited by 1 classes or interfaces, e.g. ZCL_USER."), used.content());
+		assertTrue(sql.get(0).contains("refclsname = 'ZIF_A'"), sql.toString());
+		assertTrue(deletes.isEmpty());
+	}
 }

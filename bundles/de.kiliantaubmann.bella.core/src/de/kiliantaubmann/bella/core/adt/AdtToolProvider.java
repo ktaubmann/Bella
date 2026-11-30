@@ -2563,6 +2563,14 @@ public final class AdtToolProvider implements ToolProvider {
 		boolean force = in.has("force") && in.get("force").isJsonPrimitive() && in.get("force").getAsBoolean()
 				|| uri.startsWith(AdtTableIndex.COLLECTION + "/"); // nothing uses an index by name
 		if (!force) {
+			// the class relations are written on activation, the where-used index only later (on S/4HANA
+			// 2025 at times after minutes): a class implementing or inheriting from it blocks at once
+			List<String> dependent = dependentTypes(c, ref, cancel);
+			if (!dependent.isEmpty()) {
+				return ToolResult.error(ref.name() + " is implemented or inherited by " + dependent.size()
+						+ " classes or interfaces, e.g. " + String.join(", ", dependent.stream().limit(10).toList())
+						+ ". Not deleted; delete it anyway only if the developer wants that ('force': true).");
+			}
 			// SAP fills the where-used index of a fresh activation late, sometimes only in part: ask again
 			// before an empty list lets the delete go ahead
 			List<AdtObjectRef> users = users(c, uri, ref.name(), cancel);
@@ -2585,6 +2593,31 @@ public final class AdtToolProvider implements ToolProvider {
 		}
 		return ToolResult.ok("Deleted " + ref.name() + " in " + s.label() + (tr.isEmpty() ? "" : " (transport " + tr + ")")
 				+ "." + (force ? "" : " The where-used list showed no users."));
+	}
+
+	/**
+	 * Classes and interfaces that implement, include or inherit from the class
+	 * or interface {@code ref} (SEOMETAREL, active or inactive), without itself.
+	 * Empty for other types and when the table cannot be read; the where-used
+	 * list then decides alone.
+	 */
+	private static List<String> dependentTypes(AdtClient c, AdtObjectRef ref, CancelToken cancel) throws IOException {
+		String type = ref.type() == null ? "" : ref.type().toUpperCase(Locale.ROOT);
+		String name = ref.name().trim().toUpperCase(Locale.ROOT);
+		if (!(type.startsWith("INTF") || type.startsWith("CLAS")) || !CLASS_NAME.matcher(name).matches()) {
+			return List.of();
+		}
+		AdtClient.TableData rows;
+		try {
+			rows = c.tableContents("SELECT clsname FROM seometarel WHERE refclsname = '" + name + "'", 100, cancel);
+		} catch (IOException e) {
+			if (cancel.isCancelled()) {
+				throw e;
+			}
+			return List.of(); // no data preview (authorization, release): where-used only, as before
+		}
+		return rows.rows().stream().map(r -> r.get(0).trim()).filter(n -> !n.isEmpty() && !n.equalsIgnoreCase(name))
+				.distinct().toList();
 	}
 
 	/** Objects using {@code uri}, without the object itself. */
