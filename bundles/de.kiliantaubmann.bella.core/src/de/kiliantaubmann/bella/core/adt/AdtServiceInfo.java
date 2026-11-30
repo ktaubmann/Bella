@@ -19,6 +19,10 @@ final class AdtServiceInfo {
 
 	static final String BINDING_TYPE = "application/vnd.sap.adt.businessservices.servicebinding.v2+xml";
 
+	/** SAP_BASIS 8.16 answers a plain application/xml Accept header for the V2 service list with HTTP 406. */
+	static final String ODATA_V2_TYPES = "application/vnd.sap.adt.businessservices.odatav2.v3+xml, "
+			+ "application/xml;q=0.8";
+
 	private AdtServiceInfo() {
 	}
 
@@ -58,6 +62,10 @@ final class AdtServiceInfo {
 		for (Element service : services) {
 			String serviceName = AdtXml.attr(service, "name");
 			for (Element content : AdtXml.elements(service, "content")) {
+				// only srvb:content; SAP_BASIS 8.16 nests an adtcore:content in its bindingTypeData
+				if (content.getParentNode() != service) {
+					continue;
+				}
 				String serviceVersion = AdtXml.attr(content, "version");
 				List<Element> defs = AdtXml.elements(content, "serviceDefinition");
 				String definition = defs.isEmpty() ? "" : AdtXml.attr(defs.get(0), "name");
@@ -71,7 +79,8 @@ final class AdtServiceInfo {
 				String path = collection + "/" + AdtObjectRef.encodeName(bindingName) + "?servicename="
 						+ AdtClient.enc(serviceName) + "&serviceversion=" + AdtClient.enc(serviceVersion) + "&srvdname="
 						+ AdtClient.enc(definition);
-				sb.append(version(AdtDiagnostics.get(c, path, "application/xml", cancel), serviceName, serviceVersion));
+				String accept = version.equals("V2") ? ODATA_V2_TYPES : "application/xml";
+				sb.append(version(AdtDiagnostics.get(c, path, accept, cancel), serviceName, serviceVersion));
 			}
 		}
 		if (collection == null) {
