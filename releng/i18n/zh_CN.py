@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "回答在令牌上限处被截断（首选项 → Bella → 最大输出令牌数）。",
  "chat.notice.max_tokens_tool": "回答在准备工具调用时被截断；未执行该工具。",
  "chat.notice.max_rounds": "Bella 在多次工具调用后停止。如有需要，请让它继续。",
+ "chat.notice.turn_check": "Bella 已检查保存的对象，并将未解决的问题发回给模型：{0}",
  "chat.js.welcomeTitle": "你好，我是 Bella", "chat.js.welcomeText": "你在 Eclipse 中的 ABAP 助手。",
  "chat.js.tip1": "在编辑器中右键 → Bella → 这里发生了什么？",
  "chat.js.tip2": "聊天中的代码只会写入编辑器——由你来保存和激活。",

@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "Odpowiedź została ucięta na limicie tokenów (Preferencje → Bella → Maks. tokenów wyjściowych).",
  "chat.notice.max_tokens_tool": "Odpowiedź została ucięta podczas przygotowania wywołania narzędzia; narzędzie nie zostało uruchomione.",
  "chat.notice.max_rounds": "Bella zatrzymała się po wielu wywołaniach narzędzi. W razie potrzeby poproś o kontynuację.",
+ "chat.notice.turn_check": "Bella sprawdziła zapisane obiekty i odesłała modelowi otwarte punkty: {0}",
  "chat.js.welcomeTitle": "Cześć, jestem Bella", "chat.js.welcomeText": "Twoja asystentka do ABAP w Eclipse.",
  "chat.js.tip1": "Prawy przycisk w edytorze → Bella → Co tu się dzieje?",
  "chat.js.tip2": "Kod z czatu trafia tylko do edytora – zapisujesz i aktywujesz Ty.",

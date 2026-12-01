@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "Odpověď byla useknuta na limitu tokenů (Předvolby → Bella → Max. výstupních tokenů).",
  "chat.notice.max_tokens_tool": "Odpověď byla useknuta při přípravě volání nástroje; nástroj nebyl spuštěn.",
  "chat.notice.max_rounds": "Bella se zastavila po mnoha voláních nástrojů. V případě potřeby ji požádejte, ať pokračuje.",
+ "chat.notice.turn_check": "Bella zkontrolovala uložené objekty a vrátila modelu otevřené body: {0}",
  "chat.js.welcomeTitle": "Ahoj, jsem Bella", "chat.js.welcomeText": "Tvoje asistentka pro ABAP v Eclipse.",
  "chat.js.tip1": "Pravé tlačítko v editoru → Bella → Co se tu děje?",
  "chat.js.tip2": "Kód z chatu jde jen do editoru – ukládáš a aktivuješ ty.",

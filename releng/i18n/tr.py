@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "Yanıt belirteç sınırında kesildi (Tercihler → Bella → Azami çıktı belirteci).",
  "chat.notice.max_tokens_tool": "Yanıt bir araç çağrısı hazırlanırken kesildi; araç çalıştırılmadı.",
  "chat.notice.max_rounds": "Bella çok sayıda araç çağrısından sonra durdu. Gerekirse devam etmesini isteyin.",
+ "chat.notice.turn_check": "Bella kaydedilen nesneleri kontrol etti ve açık noktaları modele geri gönderdi: {0}",
  "chat.js.welcomeTitle": "Merhaba, ben Bella", "chat.js.welcomeText": "Eclipse’te ABAP için asistanın.",
  "chat.js.tip1": "Düzenleyicide sağ tık → Bella → Burada ne oluyor?",
  "chat.js.tip2": "Sohbetteki kod yalnızca düzenleyiciye gider – kaydetmek ve etkinleştirmek sende.",

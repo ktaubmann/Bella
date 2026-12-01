@@ -88,6 +88,8 @@ public final class CopilotSession implements Conversation {
 			throws LlmException, CancelledException {
 		cancel.throwIfCancelled();
 		listener.onTurnStart();
+		// no turn check here yet; only keep the record of writes from growing over the chat
+		executor.forgetWrites();
 		Acp a;
 		String sid;
 		String prompt;

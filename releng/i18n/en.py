@@ -131,6 +131,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "The answer was cut off at the token limit (Preferences → Bella → Max. output tokens).",
  "chat.notice.max_tokens_tool": "The answer was cut off while preparing a tool call; the tool was not run.",
  "chat.notice.max_rounds": "Bella stopped after many tool calls. Ask to continue if needed.",
+ "chat.notice.turn_check": "Bella checked the saved objects and sent the open points back to the model: {0}",
  "chat.js.welcomeTitle": "Hi, I’m Bella",
  "chat.js.welcomeText": "Your assistant for ABAP in Eclipse.",
  "chat.js.tip1": "Right-click in the editor → Bella → What happens here?",

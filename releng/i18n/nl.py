@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "Het antwoord is afgekapt bij de tokenlimiet (Voorkeuren → Bella → Max. uitvoertokens).",
  "chat.notice.max_tokens_tool": "Het antwoord is afgekapt tijdens het voorbereiden van een toolaanroep; de tool is niet uitgevoerd.",
  "chat.notice.max_rounds": "Bella is gestopt na veel toolaanroepen. Vraag om verder te gaan als dat nodig is.",
+ "chat.notice.turn_check": "Bella heeft de opgeslagen objecten gecontroleerd en de open punten naar het model teruggestuurd: {0}",
  "chat.js.welcomeTitle": "Hoi, ik ben Bella", "chat.js.welcomeText": "Je assistent voor ABAP in Eclipse.",
  "chat.js.tip1": "Rechtsklik in de editor → Bella → Wat gebeurt hier?",
  "chat.js.tip2": "Code uit de chat komt alleen in de editor – opslaan en activeren doe je zelf.",

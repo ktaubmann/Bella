@@ -22,6 +22,7 @@ import de.kiliantaubmann.bella.core.llm.StreamListener;
 import de.kiliantaubmann.bella.core.llm.ToolCall;
 import de.kiliantaubmann.bella.core.llm.Usage;
 import de.kiliantaubmann.bella.core.tools.Capability;
+import de.kiliantaubmann.bella.core.tools.ChatMode;
 import de.kiliantaubmann.bella.core.tools.ToolPolicy;
 import de.kiliantaubmann.bella.core.tools.ToolProvider;
 import de.kiliantaubmann.bella.core.tools.ToolRegistry;
@@ -69,7 +70,7 @@ class ChatSessionTest {
 				Usage.NONE);
 	}
 
-	static final class Tools implements ToolProvider {
+	static class Tools implements ToolProvider {
 		final List<String> calls = new ArrayList<>();
 
 		@Override
@@ -332,5 +333,142 @@ class ChatSessionTest {
 		c.ask("more", new ConversationListener() {
 		}, CancelToken.NONE);
 		assertTrue(after.lines.isEmpty());
+	}
+
+	/** Tools whose turn check reports scripted open points, one list per check. */
+	static final class CheckedTools extends Tools {
+		final Deque<List<String>> open = new ArrayDeque<>();
+		final List<List<ToolProvider.Write>> checked = new ArrayList<>();
+		final List<Boolean> activation = new ArrayList<>();
+
+		@Override
+		public List<String> openWork(List<ToolProvider.Write> writes, boolean activate, CancelToken cancel) {
+			checked.add(writes);
+			activation.add(activate);
+			List<String> next = open.poll();
+			return next == null ? List.of() : next;
+		}
+	}
+
+	private static ChatSession checkedSession(ScriptedLlm llm, Tools tools, ChatMode mode,
+			de.kiliantaubmann.bella.core.tools.WriteGuard guard) {
+		ToolRegistry registry = new ToolRegistry();
+		registry.addProvider(tools);
+		registry.refresh(e -> {
+		});
+		return new ChatSession(() -> llm, () -> new ChatSession.Settings("m", 1000, null), "sys", registry,
+				() -> ToolPolicy.defaults().withMode(mode), (tool, input) -> true, guard);
+	}
+
+	private static String lastUserText(ChatRequest request) {
+		JsonObject last = request.messages().get(request.messages().size() - 1);
+		return Json.arr(last, "content").get(0).getAsJsonObject().get("text").getAsString();
+	}
+
+	@Test
+	void openPointsOfSavedObjectsGoBackToTheModelOnce() throws Exception {
+		ScriptedLlm llm = new ScriptedLlm();
+		llm.results.add(toolUse(StopReason.TOOL_USE, call("t1", "adt_write_source")));
+		llm.results.add(text("Done."));
+		llm.results.add(toolUse(StopReason.TOOL_USE, call("t2", "adt_write_source")));
+		llm.results.add(text("Fixed and activated."));
+		CheckedTools tools = new CheckedTools();
+		tools.open.add(List.of("ZCL_X: saved but not activated"));
+		List<String> notices = new ArrayList<>();
+		ChatResult r = checkedSession(llm, tools, ChatMode.ACTIVATE, null).send("change it",
+				new ChatSession.Listener() {
+					@Override
+					public void onNotice(String message) {
+						notices.add(message);
+					}
+				}, CancelToken.NONE);
+		assertEquals("Fixed and activated.", r.text());
+		assertEquals(4, llm.requests.size());
+		String check = lastUserText(llm.requests.get(2));
+		assertTrue(check.startsWith("<turn_check>"), check);
+		assertTrue(check.contains("- ZCL_X: saved but not activated"), check);
+		assertEquals(List.of("turn_check:ZCL_X: saved but not activated"), notices);
+		// the second check sees both writes of the turn and finds nothing open
+		assertEquals(2, tools.checked.size());
+		assertEquals(2, tools.checked.get(1).size());
+		assertEquals("adt_write_source", tools.checked.get(1).get(0).remoteName());
+		assertEquals("ZCL_X", Json.str(tools.checked.get(1).get(0).input(), "name"));
+		assertEquals(List.of(true, true), tools.activation);
+	}
+
+	@Test
+	void theSameOpenPointsAgainEndTheTurn() throws Exception {
+		ScriptedLlm llm = new ScriptedLlm();
+		llm.results.add(toolUse(StopReason.TOOL_USE, call("t1", "adt_write_source")));
+		llm.results.add(text("Done."));
+		llm.results.add(text("The error is intended: the next step adds the method."));
+		CheckedTools tools = new CheckedTools();
+		tools.open.add(List.of("ZCL_X: 1 syntax error (Error line 3: X is unknown)"));
+		tools.open.add(List.of("ZCL_X: 1 syntax error (Error line 3: X is unknown)"));
+		ChatResult r = checkedSession(llm, tools, ChatMode.NORMAL, null).send("change it",
+				new ChatSession.Listener() {
+				}, CancelToken.NONE);
+		assertEquals("The error is intended: the next step adds the method.", r.text());
+		assertEquals(3, llm.requests.size());
+		assertEquals(List.of(false, false), tools.activation);
+	}
+
+	@Test
+	void atMostTwoChecksPerTurn() throws Exception {
+		ScriptedLlm llm = new ScriptedLlm();
+		llm.results.add(toolUse(StopReason.TOOL_USE, call("t1", "adt_write_source")));
+		llm.results.add(text("a"));
+		llm.results.add(text("b"));
+		llm.results.add(text("c"));
+		CheckedTools tools = new CheckedTools();
+		tools.open.add(List.of("one"));
+		tools.open.add(List.of("two"));
+		tools.open.add(List.of("three"));
+		ChatResult r = checkedSession(llm, tools, ChatMode.AUTO, null).send("change it",
+				new ChatSession.Listener() {
+				}, CancelToken.NONE);
+		assertEquals("c", r.text());
+		assertEquals(ChatSession.MAX_TURN_CHECKS, tools.checked.size());
+	}
+
+	@Test
+	void noCheckWithoutWritesOrForWritesIntoTheEditor() throws Exception {
+		ScriptedLlm llm = new ScriptedLlm();
+		llm.results.add(toolUse(StopReason.TOOL_USE, call("t1", "adt_read_source")));
+		llm.results.add(text("It reads orders."));
+		CheckedTools tools = new CheckedTools();
+		tools.open.add(List.of("never"));
+		checkedSession(llm, tools, ChatMode.AUTO, null).send("explain", new ChatSession.Listener() {
+		}, CancelToken.NONE);
+		assertTrue(tools.checked.isEmpty());
+
+		ScriptedLlm editing = new ScriptedLlm();
+		editing.results.add(toolUse(StopReason.TOOL_USE, call("t1", "adt_write_source")));
+		editing.results.add(text("Written into your editor."));
+		de.kiliantaubmann.bella.core.tools.WriteGuard intoEditor = new de.kiliantaubmann.bella.core.tools.WriteGuard() {
+			@Override
+			public Optional<ToolResult> intercept(ToolSpec tool, JsonObject input) {
+				return Optional.of(ToolResult.ok("written into the editor"));
+			}
+		};
+		checkedSession(editing, tools, ChatMode.AUTO, intoEditor).send("change it", new ChatSession.Listener() {
+		}, CancelToken.NONE);
+		assertTrue(tools.checked.isEmpty());
+		assertEquals(2, editing.requests.size());
+	}
+
+	@Test
+	void writesOfAnEarlierTurnAreNotCheckedAgain() throws Exception {
+		ScriptedLlm llm = new ScriptedLlm();
+		llm.results.add(toolUse(StopReason.TOOL_USE, call("t1", "adt_write_source")));
+		llm.results.add(text("Saved."));
+		llm.results.add(text("It reads orders."));
+		CheckedTools tools = new CheckedTools();
+		ChatSession s = checkedSession(llm, tools, ChatMode.NORMAL, null);
+		s.send("change it", new ChatSession.Listener() {
+		}, CancelToken.NONE);
+		s.send("explain", new ChatSession.Listener() {
+		}, CancelToken.NONE);
+		assertEquals(1, tools.checked.size());
 	}
 }

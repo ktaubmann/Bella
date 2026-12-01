@@ -4654,6 +4654,109 @@ public final class AdtToolProvider implements ToolProvider {
 		return sb.toString();
 	}
 
+	/** Write tools whose objects the check at the end of a chat turn looks at. */
+	private static final Set<String> TURN_CHECKED = Set.of("adt_write_source", "adt_create_object", "adt_edit_code",
+			"adt_write_metadata");
+	/** Objects one turn check looks at at most; the rest is left to the model's own checks. */
+	static final int MAX_TURN_CHECKED = 10;
+	/** Syntax errors listed per object; the model reads the rest with adt_syntax_check. */
+	private static final int MAX_TURN_ERRORS = 3;
+
+	/**
+	 * Syntax errors of the objects the turn saved and, where the chat mode
+	 * expects it, objects still not activated. Asks SAP afresh, so fixes and
+	 * activations later in the turn count, and an object deleted again is
+	 * skipped.
+	 */
+	@Override
+	public List<String> openWork(List<Write> writes, boolean activation, CancelToken cancel) {
+		Map<String, Map<String, JsonObject>> bySystem = new java.util.LinkedHashMap<>();
+		int count = 0;
+		for (Write w : writes) {
+			if (!TURN_CHECKED.contains(w.remoteName())) {
+				continue;
+			}
+			List<JsonObject> items;
+			try {
+				items = w.input().has("objects") ? batchItems(w.input()) : List.of(w.input());
+			} catch (IllegalArgumentException e) {
+				continue;
+			}
+			for (JsonObject item : items) {
+				String name = Json.str(item, "name");
+				if (name == null || name.isBlank() || count >= MAX_TURN_CHECKED) {
+					continue;
+				}
+				try {
+					Map<String, JsonObject> objects = bySystem.computeIfAbsent(system(item).destinationId(),
+							k -> new java.util.LinkedHashMap<>());
+					if (objects.putIfAbsent(name.trim().toUpperCase(Locale.ROOT), item) == null) {
+						count++;
+					}
+				} catch (IOException e) {
+					Log.info("adt", "turn check skips " + name + ": " + e.getMessage());
+				}
+			}
+		}
+		List<String> open = new ArrayList<>();
+		for (Map<String, JsonObject> objects : bySystem.values()) {
+			if (cancel.isCancelled()) {
+				break;
+			}
+			try {
+				AdtSystem s = system(objects.values().iterator().next());
+				AdtClient c = client(s);
+				List<String> notActive = c.inactiveObjects(cancel);
+				inactive.put(s.destinationId(), new Inactive(System.currentTimeMillis(), notActive));
+				for (JsonObject item : objects.values()) {
+					if (cancel.isCancelled()) {
+						break;
+					}
+					open.addAll(openPoints(c, item, notActive, activation, cancel));
+				}
+			} catch (IOException | RuntimeException e) {
+				Log.warn("adt", "turn check failed: " + e.getMessage());
+			}
+		}
+		return open;
+	}
+
+	private List<String> openPoints(AdtClient c, JsonObject item, List<String> notActive, boolean activation,
+			CancelToken cancel) {
+		AdtObjectRef ref;
+		try {
+			ref = resolve(c, item, cancel);
+		} catch (IOException | RuntimeException e) {
+			// deleted again later in the turn, or not resolvable: nothing to report
+			Log.info("adt", "turn check skips " + Json.str(item, "name") + ": " + e.getMessage());
+			return List.of();
+		}
+		List<String> out = new ArrayList<>();
+		boolean isInactive = notActive.contains(ref.name().toUpperCase(Locale.ROOT));
+		String kind = ref.type().replaceFirst("/.*", "");
+		if (AdtDdic.ABAP_SOURCE.contains(kind)) {
+			try {
+				List<AdtClient.Message> errors = c
+						.syntaxCheck(AdtObjectRef.objectUri(ref.uri()), null, isInactive, cancel).stream()
+						.filter(m -> m.severity().equals("Error")).toList();
+				if (!errors.isEmpty()) {
+					StringBuilder sb = new StringBuilder(ref.name()).append(": ").append(errors.size())
+							.append(errors.size() == 1 ? " syntax error (" : " syntax errors (");
+					for (int i = 0; i < Math.min(MAX_TURN_ERRORS, errors.size()); i++) {
+						sb.append(i == 0 ? "" : "; ").append(errors.get(i).format());
+					}
+					out.add(sb.append(errors.size() > MAX_TURN_ERRORS ? "; …)" : ")").toString());
+				}
+			} catch (IOException | RuntimeException e) {
+				Log.info("adt", "turn check: no syntax check of " + ref.name() + ": " + e.getMessage());
+			}
+		}
+		if (activation && isInactive) {
+			out.add(ref.name() + ": saved but not activated");
+		}
+		return out;
+	}
+
 	private static String format(List<AdtClient.Message> msgs) {
 		StringBuilder sb = new StringBuilder();
 		for (AdtClient.Message m : msgs) {

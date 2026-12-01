@@ -89,6 +89,8 @@ public final class ClaudeCodeSession implements Conversation {
 			throws LlmException, CancelledException {
 		cancel.throwIfCancelled();
 		listener.onTurnStart();
+		// no turn check here yet; only keep the record of writes from growing over the chat
+		executor.forgetWrites();
 		ProcessLauncher.CliProcess p;
 		BufferedReader in;
 		synchronized (this) {

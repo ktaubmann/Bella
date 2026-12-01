@@ -1,5 +1,6 @@
 package de.kiliantaubmann.bella.core.tools;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +83,8 @@ public final class ToolExecutor {
 	private final Supplier<ToolPolicy> policy;
 	private final Confirmer confirmer;
 	private final WriteGuard writeGuard;
+	/** Successful write calls since {@link #forgetWrites()}, per provider id. */
+	private final Map<String, List<ToolProvider.Write>> writes = new LinkedHashMap<>();
 
 	public ToolExecutor(ToolRegistry tools, Supplier<ToolPolicy> policy, Confirmer confirmer, WriteGuard writeGuard) {
 		this.tools = tools;
@@ -249,11 +252,59 @@ public final class ToolExecutor {
 			effective.addProperty(AUTO_TEST, true);
 		}
 		try {
-			return owner.get().call(tool.remoteName(), effective, cancel);
+			ToolResult result = owner.get().call(tool.remoteName(), effective, cancel);
+			if (tool.kind() == ToolSpec.Kind.WRITE && result != null && !result.isError()) {
+				synchronized (writes) {
+					writes.computeIfAbsent(owner.get().id(), k -> new ArrayList<>())
+							.add(new ToolProvider.Write(tool.remoteName(), effective.deepCopy()));
+				}
+			}
+			return result;
 		} catch (Exception e) {
 			Log.error(AREA, tool.name() + " threw an exception", e);
 			return ToolResult.error(e.getClass().getSimpleName() + ": " + e.getMessage());
 		}
+	}
+
+	/** Starts a new turn: {@link #openWork} only looks at writes after this call. */
+	public void forgetWrites() {
+		synchronized (writes) {
+			writes.clear();
+		}
+	}
+
+	/**
+	 * What is still open about the objects saved since {@link #forgetWrites()}
+	 * (see {@link ToolProvider#openWork}). Activation is expected only in the
+	 * modes that write without asking. A check that fails is logged and
+	 * reports nothing: it must never break the chat.
+	 */
+	public List<String> openWork(CancelToken cancel) {
+		Map<String, List<ToolProvider.Write>> copy;
+		synchronized (writes) {
+			if (writes.isEmpty()) {
+				return List.of();
+			}
+			copy = new LinkedHashMap<>();
+			writes.forEach((id, list) -> copy.put(id, List.copyOf(list)));
+		}
+		ChatMode mode = policy.get().mode();
+		if (mode == ChatMode.PLAN || mode == ChatMode.SUGGEST) {
+			return List.of();
+		}
+		List<String> open = new ArrayList<>();
+		for (ToolProvider p : tools.providers()) {
+			List<ToolProvider.Write> list = copy.get(p.id());
+			if (list == null) {
+				continue;
+			}
+			try {
+				open.addAll(p.openWork(list, mode.writesWithoutAsking(), cancel));
+			} catch (RuntimeException e) {
+				Log.warn(AREA, "turn check of " + p.id() + " failed: " + e.getMessage());
+			}
+		}
+		return open;
 	}
 
 	/** The provider's refusal or the developer's no, if any; empty when the call may run. */

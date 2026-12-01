@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "回答がトークン上限で途切れました（設定 → Bella → 最大出力トークン数）。",
  "chat.notice.max_tokens_tool": "ツール呼び出しの準備中に回答が途切れたため、ツールは実行されませんでした。",
  "chat.notice.max_rounds": "多数のツール呼び出しの後、Bella は停止しました。必要なら続けるよう依頼してください。",
+ "chat.notice.turn_check": "Bella が保存したオブジェクトをチェックし、未解決の点をモデルに返しました: {0}",
  "chat.js.welcomeTitle": "こんにちは、Bella です", "chat.js.welcomeText": "Eclipse での ABAP 開発アシスタントです。",
  "chat.js.tip1": "エディターで右クリック → Bella → ここで何が起きている？",
  "chat.js.tip2": "チャットのコードはエディターにだけ入ります。保存と有効化はあなたが行います。",

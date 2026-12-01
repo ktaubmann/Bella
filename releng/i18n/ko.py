@@ -99,6 +99,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "답변이 토큰 한도에서 잘렸습니다(환경 설정 → Bella → 최대 출력 토큰).",
  "chat.notice.max_tokens_tool": "도구 호출을 준비하는 중에 답변이 잘려 도구가 실행되지 않았습니다.",
  "chat.notice.max_rounds": "Bella가 많은 도구 호출 후 멈췄습니다. 필요하면 계속하라고 요청하세요.",
+ "chat.notice.turn_check": "Bella가 저장된 오브젝트를 검사하고 남은 항목을 모델에 다시 보냈습니다: {0}",
  "chat.js.welcomeTitle": "안녕하세요, Bella입니다", "chat.js.welcomeText": "Eclipse에서 ABAP 개발을 돕는 어시스턴트입니다.",
  "chat.js.tip1": "편집기에서 마우스 오른쪽 클릭 → Bella → 여기서 무슨 일이?",
  "chat.js.tip2": "채팅의 코드는 편집기에만 들어갑니다. 저장과 활성화는 직접 하세요.",

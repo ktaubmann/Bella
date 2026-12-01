@@ -11,6 +11,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import de.kiliantaubmann.bella.core.tools.SchemaCheck;
+import de.kiliantaubmann.bella.core.tools.ToolProvider;
 import de.kiliantaubmann.bella.core.tools.ToolResult;
 import de.kiliantaubmann.bella.core.tools.ToolSpec;
 import de.kiliantaubmann.bella.core.util.CancelToken;
@@ -1017,5 +1018,48 @@ class AdtToolProviderTest {
 		AdtSystemInfo.of("dev", lc, CancelToken.NONE);
 		assertEquals(2, later.log.stream().filter(l -> l.contains("/system/components")).count(), later.log.toString());
 		AdtSystemInfo.clear();
+	}
+
+	@Test
+	void turnCheckReportsSyntaxErrorsAndMissingActivationOfSavedObjects() {
+		List<String> bodies = new ArrayList<>();
+		FakeAdt adt = twoSystems()
+				.route("GET /sap/bc/adt/activation/inactiveobjects", r -> FakeAdt.ok(
+						"<ioc:inactiveObjects xmlns:ioc=\"http://www.sap.com/abapxml/inactiveCtsObjects\" xmlns:adtcore=\"http://www.sap.com/adt/core\">"
+								+ "<ioc:entry><ioc:object><ioc:ref adtcore:uri=\"/sap/bc/adt/oo/classes/zcl_a\" adtcore:name=\"ZCL_A\"/></ioc:object></ioc:entry>"
+								+ "</ioc:inactiveObjects>"))
+				.route("POST /sap/bc/adt/checkruns", r -> {
+					bodies.add(r.body());
+					return FakeAdt.ok(r.body().contains("zcl_a")
+							? "<chkrun:checkRunReports xmlns:chkrun=\"http://www.sap.com/adt/checkrun\"><chkrun:checkReport><chkrun:checkMessageList>"
+									+ "<chkrun:checkMessage chkrun:uri=\"/sap/bc/adt/oo/classes/zcl_a/source/main#start=7,0\" chkrun:type=\"E\" chkrun:shortText=\"LV_X is unknown\"/>"
+									+ "<chkrun:checkMessage chkrun:uri=\"/sap/bc/adt/oo/classes/zcl_a/source/main#start=9,0\" chkrun:type=\"W\" chkrun:shortText=\"Unused\"/>"
+									+ "</chkrun:checkMessageList></chkrun:checkReport></chkrun:checkRunReports>"
+							: "<chkrun:checkRunReports xmlns:chkrun=\"http://www.sap.com/adt/checkrun\"/>");
+				});
+		AdtToolProvider p = new AdtToolProvider(adt, () -> "dev");
+		List<ToolProvider.Write> writes = List.of(
+				new ToolProvider.Write("adt_write_source", Json.parseObject("{\"name\":\"ZCL_A\",\"type\":\"CLAS\",\"source\":\"x\"}")),
+				new ToolProvider.Write("adt_edit_code", Json.parseObject("{\"name\":\"zcl_a\",\"type\":\"CLAS\"}")),
+				new ToolProvider.Write("adt_create_object", Json.parseObject("{\"objects\":[{\"name\":\"ZREP\",\"type\":\"PROG\"}]}")),
+				new ToolProvider.Write("adt_activate", Json.parseObject("{\"name\":\"ZCL_A\",\"type\":\"CLAS\"}")));
+		assertEquals(List.of("ZCL_A: 1 syntax error (Error line 7: LV_X is unknown)", "ZCL_A: saved but not activated"),
+				p.openWork(writes, true, CancelToken.NONE));
+		// one check per object, the inactive version of the saved but not activated one
+		assertEquals(2, bodies.size());
+		assertTrue(bodies.get(0).contains("chkrun:version=\"inactive\""), bodies.get(0));
+		assertTrue(bodies.get(1).contains("chkrun:version=\"active\""), bodies.get(1));
+		// without activation expected (ask mode), only the syntax error is open
+		assertEquals(List.of("ZCL_A: 1 syntax error (Error line 7: LV_X is unknown)"),
+				p.openWork(writes, false, CancelToken.NONE));
+	}
+
+	@Test
+	void turnCheckSkipsObjectsItCannotReach() {
+		FakeAdt adt = twoSystems();
+		AdtToolProvider p = new AdtToolProvider(adt, () -> "dev");
+		assertEquals(List.of(), p.openWork(List.of(new ToolProvider.Write("adt_write_source",
+				Json.parseObject("{\"name\":\"ZCL_A\",\"type\":\"CLAS\",\"system\":\"NOPE\"}"))), true,
+				CancelToken.NONE));
 	}
 }
