@@ -58,6 +58,7 @@ import de.kiliantaubmann.bella.core.agent.ChatStore;
 import de.kiliantaubmann.bella.core.agent.ConversationListener;
 import de.kiliantaubmann.bella.core.agent.Conversation;
 import de.kiliantaubmann.bella.core.agent.TurnUsage;
+import de.kiliantaubmann.bella.core.adt.AdtSystem;
 import de.kiliantaubmann.bella.core.adt.AdtToolProvider;
 import de.kiliantaubmann.bella.core.adt.AdtTransportRequest;
 import de.kiliantaubmann.bella.core.adt.DevScope;
@@ -153,7 +154,9 @@ public class ChatView extends ViewPart {
 	/** Development package and transport request above the chat. */
 	private Composite scopeBar;
 	/** The SAP system the chat's package and request belong to. */
-	private Label systemName;
+	private Combo systemChoice;
+	/** Destinations in the order of {@link #systemChoice}; empty while none is offered. */
+	private List<String> systemIds = List.of();
 	private Combo packageChoice;
 	private Button packageSearch;
 	private Combo transportChoice;
@@ -1122,9 +1125,10 @@ public class ChatView extends ViewPart {
 		GridLayoutFactory.swtDefaults().numColumns(7).margins(6, 4).applyTo(scopeBar);
 		Label sysLabel = new Label(scopeBar, SWT.NONE);
 		sysLabel.setText(Messages.get("chat.scope.system"));
-		systemName = new Label(scopeBar, SWT.NONE);
-		systemName.setToolTipText(Messages.get("chat.scope.systemTip"));
-		GridDataFactory.fillDefaults().align(SWT.BEGINNING, SWT.CENTER).applyTo(systemName);
+		systemChoice = new Combo(scopeBar, SWT.READ_ONLY | SWT.DROP_DOWN);
+		systemChoice.setToolTipText(Messages.get("chat.scope.systemTip"));
+		GridDataFactory.fillDefaults().align(SWT.BEGINNING, SWT.CENTER).applyTo(systemChoice);
+		systemChoice.addListener(SWT.Selection, e -> chooseLater(this::chooseSystem));
 		Label pkgLabel = new Label(scopeBar, SWT.NONE);
 		pkgLabel.setText(Messages.get("chat.scope.package"));
 		packageChoice = new Combo(scopeBar, SWT.DROP_DOWN);
@@ -1151,7 +1155,7 @@ public class ChatView extends ViewPart {
 			return Status.OK_STATUS;
 		});
 		scopeJob.setSystem(true);
-		showScope(null, List.of(), null, null);
+		showScope(null, List.of(), List.of(), null, null);
 	}
 
 	/** Job thread: package, request and, for a transported package, the developer's open requests. */
@@ -1159,12 +1163,14 @@ public class ChatView extends ViewPart {
 		Optional<AdtToolProvider> tools = BellaPlugin.getDefault().adtTools();
 		AdtToolProvider.Scope scope = null;
 		List<AdtTransportRequest> requests = List.of();
+		List<AdtSystem> systems = List.of();
 		String problem = null;
 		String requestsProblem = null;
 		if (tools.isEmpty()) {
 			problem = Messages.get("chat.scope.noAdt");
 		} else {
 			try {
+				systems = tools.get().chatSystems();
 				scope = tools.get().scope(CancelToken.NONE);
 			} catch (IOException | RuntimeException e) {
 				problem = message(e);
@@ -1181,7 +1187,8 @@ public class ChatView extends ViewPart {
 		List<AdtTransportRequest> r = requests;
 		String p = problem;
 		String rp = requestsProblem;
-		Display.getDefault().asyncExec(() -> showScope(s, r, p, rp));
+		List<AdtSystem> sys = systems;
+		Display.getDefault().asyncExec(() -> showScope(s, r, sys, p, rp));
 	}
 
 	/** The developer's open requests on {@code system}, read again only after a while; job thread. */
@@ -1209,18 +1216,17 @@ public class ChatView extends ViewPart {
 	/**
 	 * UI thread. {@code scope} is {@code null} when it cannot be read;
 	 * {@code problem} says why, {@code requestsProblem} why the open requests
-	 * could not be read.
+	 * could not be read. {@code systems} are those the chat may switch to.
 	 */
-	private void showScope(AdtToolProvider.Scope scope, List<AdtTransportRequest> requests, String problem,
-			String requestsProblem) {
+	private void showScope(AdtToolProvider.Scope scope, List<AdtTransportRequest> requests, List<AdtSystem> systems,
+			String problem, String requestsProblem) {
 		if (scopeBar == null || scopeBar.isDisposed()) {
 			return;
 		}
 		String before = shownScope == null || shownScope.pkg() == null ? "" : shownScope.pkg();
 		shownScope = scope;
 		String pkg = scope == null || scope.pkg() == null ? "" : scope.pkg();
-		systemName.setText(scope == null ? "–" : scope.system().replace("&", "&&"));
-		systemName.setToolTipText(scope == null ? problem : Messages.get("chat.scope.systemTip"));
+		showSystems(scope, systems, problem);
 		String typed = packageChoice.getText().trim();
 		packageChoice.setItems(packageHistory().toArray(String[]::new));
 		// a name the developer is still typing stays; a refresh (e.g. on activating the view) must not wipe it
@@ -1273,6 +1279,7 @@ public class ChatView extends ViewPart {
 		}
 		boolean idle = running == null && shownScope != null;
 		boolean ownPackage = idle && shownScope.editorObject() == null;
+		systemChoice.setEnabled(running == null && !systemIds.isEmpty());
 		packageChoice.setEnabled(ownPackage);
 		packageSearch.setEnabled(ownPackage);
 		transportChoice.setEnabled(idle && shownScope.pkg() != null && !shownScope.local());
@@ -1314,6 +1321,51 @@ public class ChatView extends ViewPart {
 			Display.getCurrent().timerExec(-1, pendingChoice);
 			pendingChoice = null;
 		}
+	}
+
+	/** The logged-on systems, the chat's selected; "–" without any. UI thread. */
+	private void showSystems(AdtToolProvider.Scope scope, List<AdtSystem> systems, String problem) {
+		List<String> ids = new ArrayList<>();
+		List<String> labels = new ArrayList<>();
+		for (AdtSystem s : systems) {
+			ids.add(s.destinationId());
+			labels.add(s.label());
+		}
+		// the chat's system stays visible even if it is no longer offered
+		if (scope != null && !ids.contains(scope.destination())) {
+			ids.add(0, scope.destination());
+			labels.add(0, scope.system());
+		}
+		systemIds = ids;
+		systemChoice.setItems(labels.isEmpty() ? new String[] { "–" } : labels.toArray(String[]::new));
+		int selected = scope == null ? -1 : ids.indexOf(scope.destination());
+		if (labels.isEmpty()) {
+			systemChoice.select(0);
+		} else if (selected >= 0) {
+			systemChoice.select(selected);
+		} else {
+			systemChoice.deselectAll();
+		}
+		systemChoice.setToolTipText(scope == null && problem != null ? problem : Messages.get("chat.scope.systemTip"));
+	}
+
+	private void chooseSystem() {
+		int i = systemChoice.getSelectionIndex();
+		if (i < 0 || i >= systemIds.size()
+				|| shownScope != null && systemIds.get(i).equals(shownScope.destination())) {
+			return;
+		}
+		Optional<AdtToolProvider> tools = BellaPlugin.getDefault().adtTools();
+		if (tools.isEmpty() || running != null) {
+			return;
+		}
+		Optional<String> refused = tools.get().chooseSystem(systemIds.get(i));
+		if (refused.isPresent()) {
+			MessageDialog.openError(getSite().getShell(), Messages.get("chat.scope.title"), refused.get());
+		} else {
+			scopeChosen = true;
+		}
+		refreshScope();
 	}
 
 	private void chooseTransport() {
@@ -1386,8 +1438,9 @@ public class ChatView extends ViewPart {
 		return prompt + "\n\n" + SCOPE_NOTE;
 	}
 
-	static final String SCOPE_NOTE = "<dev_scope>The developer chose the development package and/or the transport "
-			+ "request above the chat. Read them with adt_dev_package; do not ask for them again.</dev_scope>";
+	static final String SCOPE_NOTE = "<dev_scope>The developer chose the SAP system, the development package and/or "
+			+ "the transport request above the chat. Read them with adt_dev_package; do not ask for them again."
+			+ "</dev_scope>";
 
 	private static List<String> packageHistory() {
 		String stored = BellaPlugin.getDefault().prefs().getString(Prefs.PACKAGE_HISTORY);

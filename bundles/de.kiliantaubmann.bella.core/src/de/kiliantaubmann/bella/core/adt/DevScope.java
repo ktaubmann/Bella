@@ -30,6 +30,8 @@ public final class DevScope {
 	private AdtEditorObject editor;
 	private String editorPackage;
 	private String destination;
+	/** The system the developer chose above the chat, {@code null} if none; editor objects of others bind nothing. */
+	private String chosenSystem;
 	private String pkg;
 	private String transport;
 	private String reviewed;
@@ -78,6 +80,7 @@ public final class DevScope {
 			editor = null;
 			editorPackage = null;
 			destination = null;
+			chosenSystem = null;
 			pkg = null;
 			transport = null;
 			reviewed = null;
@@ -172,11 +175,13 @@ public final class DevScope {
 	 * objects (another include, another class) keep the package and the
 	 * transport request, and writes to objects of other packages are refused.
 	 * A package the developer named before stays: the editor object is then
-	 * only context and binds nothing.
+	 * only context and binds nothing, as does an object of another system
+	 * than the one the developer chose.
 	 */
 	public void editorObject(AdtEditorObject object) {
 		synchronized (this) {
-			if (object == null || editor != null || pkg != null) {
+			if (object == null || editor != null || pkg != null
+					|| chosenSystem != null && !chosenSystem.equals(object.destinationId())) {
 				return;
 			}
 			editor = object;
@@ -203,6 +208,25 @@ public final class DevScope {
 				return;
 			}
 			editorPackage = resolved.toUpperCase(Locale.ROOT);
+		}
+		changed();
+	}
+
+	/**
+	 * The developer chose the system the chat works on. Another system than
+	 * the bound one drops package, request and editor object.
+	 */
+	public void system(String destinationId) {
+		synchronized (this) {
+			chosenSystem = destinationId;
+			if (destinationId.equals(destination)) {
+				return;
+			}
+			editor = null;
+			editorPackage = null;
+			destination = destinationId;
+			pkg = null;
+			transport = null;
 		}
 		changed();
 	}

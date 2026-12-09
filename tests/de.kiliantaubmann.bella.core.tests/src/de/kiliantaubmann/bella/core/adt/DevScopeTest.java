@@ -353,6 +353,44 @@ class DevScopeTest {
 	}
 
 	@Test
+	void theChatWindowChoosesTheSystem() throws Exception {
+		DevScope scope = new DevScope();
+		FakeAdt adt = system();
+		adt.systems.add(new AdtSystem("qas", "Q4H_200", "Q4H", "200", "DEV", true));
+		adt.systems.add(new AdtSystem("prd", "P4H_300", "P4H", "300", "DEV", false));
+		AdtToolProvider p = provider(adt, scope);
+		assertEquals(List.of("dev", "qas"), p.chatSystems().stream().map(AdtSystem::destinationId).toList());
+		assertEquals("dev", p.scope(CancelToken.NONE).destination());
+		assertEquals(Optional.empty(), p.choose("zsd_deliv", null, CancelToken.NONE));
+
+		Optional<String> offline = p.chooseSystem("prd");
+		assertTrue(offline.isPresent() && offline.get().contains("Not logged on"), offline.toString());
+		Optional<String> unknown = p.chooseSystem("nope");
+		assertTrue(unknown.isPresent() && unknown.get().contains("Unknown system"), unknown.toString());
+		assertEquals("ZSD_DELIV", p.scope(CancelToken.NONE).pkg());
+
+		// another system drops the package; tools without 'system' go there instead of to the editor's
+		assertEquals(Optional.empty(), p.chooseSystem("qas"));
+		AdtToolProvider.Scope chosen = p.scope(CancelToken.NONE);
+		assertEquals("qas", chosen.destination());
+		assertEquals("Q4H_200", chosen.system());
+		assertEquals(null, chosen.pkg());
+		String info = call(p, "adt_dev_package", "{}").content();
+		assertTrue(info.contains("No development package yet") && info.contains("System: Q4H_200 (the chat's system"),
+				info);
+		// an editor object of another system is context only
+		scope.editorObject(new AdtEditorObject("dev", "/sap/bc/adt/oo/classes/zcl_own", "ZCL_OWN", "CLAS/OC"));
+		assertEquals(null, scope.editorObject());
+		assertEquals("qas", p.scope(CancelToken.NONE).destination());
+		// the same system again keeps what is set
+		scope.developerPackage("qas", "ZQ_PKG");
+		scope.system("qas");
+		assertEquals("ZQ_PKG", scope.developerPackage("qas"));
+		scope.reset();
+		assertEquals("dev", p.scope(CancelToken.NONE).destination());
+	}
+
+	@Test
 	void theChatWindowShowsTheEditorObjectsPackage() throws Exception {
 		DevScope scope = new DevScope();
 		scope.editorObject(new AdtEditorObject("dev", "/sap/bc/adt/oo/classes/zcl_own", "ZCL_OWN", "CLAS/OC"));

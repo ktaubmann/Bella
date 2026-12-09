@@ -335,7 +335,7 @@ MESSAGES = {
  "debug.exception.link": "Let Bella analyse the cause",
  "prefs.debugOffer": "Offer an analysis when the debugger stops at an exception (experimental)",
  "chat.scope.system": "System:",
- "chat.scope.systemTip": "SAP system this chat works in",
+ "chat.scope.systemTip": "SAP system this chat works in; another system clears package and request",
  "chat.scope.package": "Package:",
  "chat.scope.packageTip": "Development package of this chat: Bella uses customer objects (Z*, Y*) only from it and writes only into it. Type a name and press Enter, or pick one from the list.",
  "chat.scope.searchTip": "Search for a package in the SAP system",

@@ -1308,6 +1308,9 @@ public final class AdtToolProvider implements ToolProvider {
 				sb.append("Transport request ").append(tr).append(", chosen by the developer; writes use it.");
 			}
 		}
+		boolean bound = s.destinationId().equals(scope.destination());
+		sb.append(sb.charAt(sb.length() - 1) == '\n' ? "" : "\n").append("System: ").append(s.label())
+				.append(bound ? " (the chat's system; tools without 'system' use it)." : ".");
 		return ToolResult.ok(sb.toString());
 	}
 
@@ -1316,13 +1319,14 @@ public final class AdtToolProvider implements ToolProvider {
 	/**
 	 * Package and request of the chat as the chat window shows them.
 	 *
-	 * @param system       label of the system the chat works on
+	 * @param destination  destination of the system the chat works on
+	 * @param system       its label
 	 * @param pkg          development package, {@code null} while none is set
 	 * @param editorObject the editor object whose package it is, {@code null}
 	 *                     when the developer named the package
 	 * @param transport    transport request, {@code null} while none is set
 	 */
-	public record Scope(String system, String pkg, String editorObject, String transport) {
+	public record Scope(String destination, String system, String pkg, String editorObject, String transport) {
 
 		/** A local package needs no transport request. */
 		public boolean local() {
@@ -1337,8 +1341,35 @@ public final class AdtToolProvider implements ToolProvider {
 		String own = editorPackage(s, c, cancel);
 		String dev = own != null ? own : scope.developerPackage(s.destinationId());
 		// the package field stays open while the editor object's package is unknown
-		return new Scope(s.label(), dev, own != null ? scope.editorObject().name() : null,
+		return new Scope(s.destinationId(), s.label(), dev, own != null ? scope.editorObject().name() : null,
 				scope.transport(s.destinationId()));
+	}
+
+	/** The systems the chat window offers: those the developer is logged on to. */
+	public List<AdtSystem> chatSystems() {
+		return backend.systems().stream().filter(AdtSystem::loggedOn).toList();
+	}
+
+	/**
+	 * Binds the chat to the system the developer chose in the chat window;
+	 * another system than the bound one drops package and request.
+	 *
+	 * @return why the choice was refused, for the developer; empty when recorded
+	 */
+	public Optional<String> chooseSystem(String destinationId) {
+		if (scope == null) {
+			return Optional.of("This provider binds no development package.");
+		}
+		for (AdtSystem s : backend.systems()) {
+			if (s.destinationId().equals(destinationId)) {
+				if (!s.loggedOn()) {
+					return Optional.of("Not logged on to " + s.label() + ".");
+				}
+				scope.system(destinationId);
+				return Optional.empty();
+			}
+		}
+		return Optional.of("Unknown system '" + destinationId + "'.");
 	}
 
 	/** Packages whose name starts with {@code prefix} (wildcards allowed), for the chat window's choice. */
@@ -1443,7 +1474,10 @@ public final class AdtToolProvider implements ToolProvider {
 	}
 
 
-	/** Picks the system: explicit argument (project, SID or destination), else the active editor's. */
+	/**
+	 * Picks the system: explicit argument (project, SID or destination), else
+	 * the one the chat is bound to, else the active editor's.
+	 */
 	AdtSystem system(JsonObject in) throws IOException {
 		String wanted = Json.str(in, "system");
 		List<AdtSystem> systems = backend.systems();
@@ -1463,7 +1497,8 @@ public final class AdtToolProvider implements ToolProvider {
 				throw new AdtException(404, "Unknown system '" + wanted + "'. Use adt_list_systems.");
 			}
 		} else {
-			String def = defaultDestination.get();
+			String bound = scope == null ? null : scope.destination();
+			String def = bound != null ? bound : defaultDestination.get();
 			for (AdtSystem s : systems) {
 				if (s.destinationId().equals(def)) {
 					chosen = s;
