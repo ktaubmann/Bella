@@ -55,7 +55,7 @@ public final class ChatSession implements Conversation {
 	 * How often one turn sends the open points of its saved objects back to
 	 * the model before the turn may end with them still open.
 	 */
-	static final int MAX_TURN_CHECKS = 2;
+	public static final int MAX_TURN_CHECKS = 2;
 
 	private final List<JsonObject> history = new ArrayList<>();
 	private final Supplier<LlmProvider> provider;
@@ -234,7 +234,7 @@ public final class ChatSession implements Conversation {
 	 * The message that sends the open points back to the model. It is not
 	 * the developer's: the model finishes the work or says why it cannot.
 	 */
-	static String turnCheck(List<String> open) {
+	public static String turnCheck(List<String> open) {
 		StringBuilder sb = new StringBuilder("<turn_check>Bella checked the objects this turn saved (an automatic "
 				+ "check, not a message from the developer). Still open:\n");
 		for (String line : open) {
