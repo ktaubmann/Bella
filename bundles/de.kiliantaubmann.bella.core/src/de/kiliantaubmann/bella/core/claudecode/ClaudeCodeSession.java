@@ -18,8 +18,10 @@ import com.google.gson.JsonObject;
 import de.kiliantaubmann.bella.core.agent.ChatSession;
 import de.kiliantaubmann.bella.core.agent.Conversation;
 import de.kiliantaubmann.bella.core.agent.ConversationListener;
+import de.kiliantaubmann.bella.core.agent.TurnUsage;
 import de.kiliantaubmann.bella.core.llm.Attachment;
 import de.kiliantaubmann.bella.core.llm.LlmException;
+import de.kiliantaubmann.bella.core.llm.Usage;
 import de.kiliantaubmann.bella.core.mcp.McpServer;
 import de.kiliantaubmann.bella.core.tools.ToolExecutor;
 import de.kiliantaubmann.bella.core.util.CancelToken;
@@ -32,7 +34,8 @@ import de.kiliantaubmann.bella.core.util.ProcessLauncher;
  * Claude subscription. One CLI process lives as long as the chat; it keeps the
  * history itself. The CLI runs the tool loop and calls Bella's tools through a
  * private {@link McpServer}, where the usual policy, open-editor router and
- * confirmation apply.
+ * confirmation apply. Like {@link ChatSession}, a turn that saved objects ends
+ * with Bella's turn check: open points go back to the CLI as another message.
  */
 public final class ClaudeCodeSession implements Conversation {
 
@@ -89,7 +92,6 @@ public final class ClaudeCodeSession implements Conversation {
 			throws LlmException, CancelledException {
 		cancel.throwIfCancelled();
 		listener.onTurnStart();
-		// no turn check here yet; only keep the record of writes from growing over the chat
 		executor.forgetWrites();
 		ProcessLauncher.CliProcess p;
 		BufferedReader in;
@@ -103,25 +105,40 @@ public final class ClaudeCodeSession implements Conversation {
 			in = stdout;
 		}
 		server.setTurn(listener, cancel);
-		StreamJson turn = new StreamJson(listener);
 		Turn state = new Turn();
 		cancel.onCancel(() -> interrupt(p, state));
+		StreamJson turn;
+		Usage total = Usage.NONE;
+		TurnUsage last = null;
+		JsonObject message = userMessage(userText, attachments);
+		int checks = 0;
+		List<String> reported = List.of();
 		try {
-			writeLine(p, userMessage(userText, attachments));
-			String line;
-			while (!turn.done() && (line = in.readLine()) != null) {
-				turn.accept(line);
-				JsonObject request = turn.takeControlRequest();
-				if (request != null) {
-					answerUnsupported(p, request);
+			while (true) {
+				turn = new StreamJson(listener);
+				read(p, in, message, turn, listener);
+				if (!turn.done()) {
+					break;
 				}
-				if (!mcpWarned && turn.mcpStatus() != null && !"connected".equals(turn.mcpStatus())) {
-					mcpWarned = true;
-					listener.onNotice("cc_mcp:" + turn.mcpStatus());
+				TurnUsage u = turn.turnUsage();
+				if (u != null) {
+					total = total.plus(u.total());
+					last = u;
 				}
+				if (cancel.isCancelled() || turn.errorNotice() != null || checks >= ChatSession.MAX_TURN_CHECKS) {
+					break;
+				}
+				// as in ChatSession: open points of the saved objects go back to the model in the same conversation
+				List<String> open = executor.openWork(cancel);
+				// the same points again: the model chose to leave them (and was asked to say why)
+				if (open.isEmpty() || open.equals(reported)) {
+					break;
+				}
+				checks++;
+				reported = open;
+				listener.onNotice("turn_check:" + String.join("; ", open));
+				message = userMessage(ChatSession.turnCheck(open), List.of());
 			}
-		} catch (IOException e) {
-			// stream closed: the process died or was stopped; handled below
 		} finally {
 			state.finished = true;
 			server.setTurn(null, null);
@@ -139,8 +156,8 @@ public final class ClaudeCodeSession implements Conversation {
 			}
 			throw new LlmException(0, "Claude Code ended unexpectedly" + (err.isEmpty() ? "." : ": " + tail(err)));
 		}
-		if (turn.turnUsage() != null) {
-			listener.onUsage(turn.turnUsage());
+		if (last != null) {
+			listener.onUsage(new TurnUsage(total, last.contextTokens(), last.contextWindow()));
 		}
 		if (cancel.isCancelled()) {
 			listener.onTurnEnd(turn.toResult(processModel));
@@ -151,6 +168,28 @@ public final class ClaudeCodeSession implements Conversation {
 			listener.onNotice(notice);
 		}
 		listener.onTurnEnd(turn.toResult(processModel));
+	}
+
+	/** Sends one user message and reads the CLI's answer until its turn ends or the stream closes. */
+	private void read(ProcessLauncher.CliProcess p, BufferedReader in, JsonObject message, StreamJson turn,
+			ConversationListener listener) {
+		try {
+			writeLine(p, message);
+			String line;
+			while (!turn.done() && (line = in.readLine()) != null) {
+				turn.accept(line);
+				JsonObject request = turn.takeControlRequest();
+				if (request != null) {
+					answerUnsupported(p, request);
+				}
+				if (!mcpWarned && turn.mcpStatus() != null && !"connected".equals(turn.mcpStatus())) {
+					mcpWarned = true;
+					listener.onNotice("cc_mcp:" + turn.mcpStatus());
+				}
+			}
+		} catch (IOException e) {
+			// stream closed: the process died or was stopped; handled by the caller
+		}
 	}
 
 	private static final class Turn {

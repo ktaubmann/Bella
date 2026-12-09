@@ -10,8 +10,10 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
@@ -25,6 +27,7 @@ import com.google.gson.JsonObject;
 
 import de.kiliantaubmann.bella.core.agent.ChatSession;
 import de.kiliantaubmann.bella.core.agent.ConversationListener;
+import de.kiliantaubmann.bella.core.agent.TurnUsage;
 import de.kiliantaubmann.bella.core.llm.ChatResult;
 import de.kiliantaubmann.bella.core.llm.LlmException;
 import de.kiliantaubmann.bella.core.llm.ToolCall;
@@ -53,6 +56,9 @@ class ClaudeCodeSessionTest {
 
 	static final class McpServerTestTools implements ToolProvider {
 		final List<String> calls = new CopyOnWriteArrayList<>();
+		/** Open points the turn check reports, one list per check. */
+		final Deque<List<String>> open = new ConcurrentLinkedDeque<>();
+		final List<List<ToolProvider.Write>> checked = new CopyOnWriteArrayList<>();
 
 		@Override
 		public String id() {
@@ -66,8 +72,18 @@ class ClaudeCodeSessionTest {
 
 		@Override
 		public List<ToolSpec> listTools() {
-			return List.of(ToolSpec.of("adt_read_source", "Reads source", Json.parseObject("{\"type\":\"object\"}"),
-					Capability.READ_SOURCE, ToolSpec.Kind.READ));
+			JsonObject schema = Json.parseObject("{\"type\":\"object\"}");
+			return List.of(ToolSpec.of("adt_read_source", "Reads source", schema, Capability.READ_SOURCE,
+					ToolSpec.Kind.READ),
+					ToolSpec.of("adt_write_source", "Writes source", schema, Capability.WRITE_SOURCE,
+							ToolSpec.Kind.WRITE));
+		}
+
+		@Override
+		public List<String> openWork(List<ToolProvider.Write> writes, boolean activation, CancelToken cancel) {
+			checked.add(writes);
+			List<String> next = open.poll();
+			return next == null ? List.of() : next;
 		}
 
 		@Override
@@ -109,6 +125,100 @@ class ClaudeCodeSessionTest {
 		public void onTurnEnd(ChatResult last) {
 			this.last = last;
 		}
+
+		final List<TurnUsage> usages = new CopyOnWriteArrayList<>();
+
+		@Override
+		public void onUsage(TurnUsage usage) {
+			usages.add(usage);
+		}
+	}
+
+	/** Calls one of Bella's tools the way the real CLI does with {@code --mcp-config}. */
+	private static String callTool(FakeCli.Proc p, String tool, String name) {
+		try {
+			JsonObject cfg = Json.parseObject(Files.readString(Path.of(p.arg("--mcp-config"))));
+			JsonObject bella = cfg.getAsJsonObject("mcpServers").getAsJsonObject("bella");
+			String auth = bella.getAsJsonObject("headers").get("Authorization").getAsString();
+			try (McpClient client = new McpClient(new StreamableHttpTransport(URI.create(Json.str(bella, "url")),
+					auth.substring("Bearer ".length()), HttpTransport.jdk()))) {
+				client.initialize("claude-code");
+				return client.callTool(tool, Json.parseObject("{\"name\":\"" + name + "\"}"), CancelToken.NONE).text();
+			}
+		} catch (IOException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	private static String text(JsonObject userMessage) {
+		return userMessage.getAsJsonObject("message").getAsJsonArray("content").get(0).getAsJsonObject().get("text")
+				.getAsString();
+	}
+
+	/** Writes ZCL_X on every user message and answers "Done." first, "Fixed." to a turn check. */
+	private static final BiConsumer<FakeCli.Proc, JsonObject> WRITER = (p, msg) -> {
+		if (!"user".equals(Json.str(msg, "type"))) {
+			return;
+		}
+		String answer = text(msg).startsWith("<turn_check>") ? "Fixed." : "Done.";
+		callTool(p, "adt_write_source", "ZCL_X");
+		p.emit(FakeCli.init());
+		p.emit(FakeCli.delta(answer));
+		p.emit(FakeCli.assistantText(answer));
+		p.emit(FakeCli.success(answer));
+	};
+
+	@Test
+	void openPointsOfSavedObjectsGoBackToTheCliOnce() throws Exception {
+		FakeCli fake = new FakeCli(WRITER);
+		ClaudeCodeSession s = session(fake);
+		tools.open.add(List.of("ZCL_X: saved but not activated"));
+		Recorder r = new Recorder();
+		s.ask("change it", r, CancelToken.NONE);
+
+		FakeCli.Proc p = fake.started.get(0);
+		assertEquals(2, p.received.size());
+		String check = text(p.received.get(1));
+		assertTrue(check.startsWith("<turn_check>"), check);
+		assertTrue(check.contains("- ZCL_X: saved but not activated"), check);
+		assertEquals(List.of("turn_check:ZCL_X: saved but not activated"), r.notices);
+		assertEquals("Fixed.", r.last.text());
+		// the second check sees both writes of the turn and finds nothing open
+		assertEquals(2, tools.checked.size());
+		assertEquals(2, tools.checked.get(1).size());
+		// one usage for the whole turn, summed over both CLI turns
+		assertEquals(1, r.usages.size());
+		assertEquals(24, r.usages.get(0).total().inputTokens());
+		assertEquals(10, r.usages.get(0).total().outputTokens());
+	}
+
+	@Test
+	void theSameOpenPointsAgainEndTheTurn() throws Exception {
+		FakeCli fake = new FakeCli(WRITER);
+		ClaudeCodeSession s = session(fake);
+		tools.open.add(List.of("ZCL_X: syntax error"));
+		tools.open.add(List.of("ZCL_X: syntax error"));
+		tools.open.add(List.of("ZCL_X: syntax error"));
+		Recorder r = new Recorder();
+		s.ask("change it", r, CancelToken.NONE);
+
+		assertEquals(2, fake.started.get(0).received.size());
+		assertEquals(1, r.notices.size());
+		assertEquals(2, tools.checked.size());
+		assertEquals("Fixed.", r.last.text());
+	}
+
+	@Test
+	void aTurnWithoutWritesIsNotChecked() throws Exception {
+		FakeCli fake = new FakeCli(ECHO);
+		ClaudeCodeSession s = session(fake);
+		tools.open.add(List.of("never reported"));
+		Recorder r = new Recorder();
+		s.ask("Hallo", r, CancelToken.NONE);
+
+		assertEquals(1, fake.started.get(0).received.size());
+		assertTrue(tools.checked.isEmpty());
+		assertTrue(r.notices.isEmpty());
 	}
 
 	@BeforeEach
