@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "パッケージ:",
  "chat.scope.packageTip": "このチャットの開発パッケージ: Bella は顧客オブジェクト (Z*, Y*) をこのパッケージからのみ使用し、このパッケージにのみ書き込みます。名前を入力して Enter を押すか、一覧から選択してください。",
  "chat.scope.searchTip": "SAP システムでパッケージを検索",
+ "chat.scope.refreshTip": "システムと未リリースの依頼を再読み込み",
  "chat.scope.transport": "移送:",
  "chat.scope.transportTip": "このチャットの変更に使う未リリースの移送依頼",
  "chat.scope.packageFirst": "先にパッケージを選択してください",

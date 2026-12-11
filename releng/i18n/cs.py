@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "Balík:",
  "chat.scope.packageTip": "Vývojový balík tohoto chatu: Bella používá zákaznické objekty (Z*, Y*) jen z něj a zapisuje jen do něj. Zadejte název a stiskněte Enter, nebo vyberte ze seznamu.",
  "chat.scope.searchTip": "Hledat balík v systému SAP",
+ "chat.scope.refreshTip": "Znovu načíst systémy a otevřené požadavky",
  "chat.scope.transport": "Transport:",
  "chat.scope.transportTip": "Váš otevřený transportní požadavek pro změny z tohoto chatu",
  "chat.scope.packageFirst": "nejdřív vyberte balík",

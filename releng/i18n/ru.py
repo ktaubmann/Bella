@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "Пакет:",
  "chat.scope.packageTip": "Пакет разработки этого чата: Bella использует клиентские объекты (Z*, Y*) только из него и пишет только в него. Введите имя и нажмите Enter или выберите из списка.",
  "chat.scope.searchTip": "Найти пакет в системе SAP",
+ "chat.scope.refreshTip": "Заново прочитать системы и открытые запросы",
  "chat.scope.transport": "Транспорт:",
  "chat.scope.transportTip": "Ваш открытый транспортный запрос для изменений этого чата",
  "chat.scope.packageFirst": "сначала выберите пакет",

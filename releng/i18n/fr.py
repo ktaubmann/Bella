@@ -256,6 +256,7 @@ MESSAGES = {
  "chat.scope.package": "Paquet :",
  "chat.scope.packageTip": "Paquet de développement de ce chat : Bella n’utilise les objets client (Z*, Y*) que de ce paquet et n’écrit que dans celui-ci. Saisissez un nom et appuyez sur Entrée, ou choisissez-en un dans la liste.",
  "chat.scope.searchTip": "Rechercher un paquet dans le système SAP",
+ "chat.scope.refreshTip": "Relire les systèmes et les ordres ouverts",
  "chat.scope.transport": "Transport :",
  "chat.scope.transportTip": "Votre ordre de transport ouvert pour les modifications de ce chat",
  "chat.scope.packageFirst": "choisissez d’abord un paquet",

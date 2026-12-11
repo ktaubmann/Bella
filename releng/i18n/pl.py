@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "Pakiet:",
  "chat.scope.packageTip": "Pakiet deweloperski tego czatu: Bella używa obiektów klienta (Z*, Y*) tylko z niego i zapisuje tylko w nim. Wpisz nazwę i naciśnij Enter albo wybierz z listy.",
  "chat.scope.searchTip": "Szukaj pakietu w systemie SAP",
+ "chat.scope.refreshTip": "Ponownie wczytaj systemy i otwarte zlecenia",
  "chat.scope.transport": "Transport:",
  "chat.scope.transportTip": "Twoje otwarte zlecenie transportowe dla zmian z tego czatu",
  "chat.scope.packageFirst": "najpierw wybierz pakiet",

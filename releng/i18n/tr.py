@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "Paket:",
  "chat.scope.packageTip": "Bu sohbetin geliştirme paketi: Bella müşteri nesnelerini (Z*, Y*) yalnızca bu paketten kullanır ve yalnızca buraya yazar. Bir ad yazıp Enter’a basın veya listeden seçin.",
  "chat.scope.searchTip": "SAP sisteminde paket ara",
+ "chat.scope.refreshTip": "Sistemleri ve açık talepleri yeniden oku",
  "chat.scope.transport": "Transport:",
  "chat.scope.transportTip": "Bu sohbetin değişiklikleri için açık transport talebiniz",
  "chat.scope.packageFirst": "önce bir paket seçin",

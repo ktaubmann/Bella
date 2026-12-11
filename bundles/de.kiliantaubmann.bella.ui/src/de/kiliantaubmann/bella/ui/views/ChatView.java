@@ -160,6 +160,8 @@ public class ChatView extends ViewPart {
 	private Combo packageChoice;
 	private Button packageSearch;
 	private Combo transportChoice;
+	/** Reads systems, package and the open requests again at once, without waiting for the cache. */
+	private Button scopeRefresh;
 	/** Request ids in the order of {@link #transportChoice}; "" for the placeholder. */
 	private List<String> transportIds = List.of();
 	/** Package and request last shown, {@code null} without SAP or before the first look. */
@@ -1122,7 +1124,7 @@ public class ChatView extends ViewPart {
 	private void createScopeBar(Composite parent) {
 		scopeBar = new Composite(parent, SWT.NONE);
 		GridDataFactory.fillDefaults().grab(true, false).applyTo(scopeBar);
-		GridLayoutFactory.swtDefaults().numColumns(7).margins(6, 4).applyTo(scopeBar);
+		GridLayoutFactory.swtDefaults().numColumns(8).margins(6, 4).applyTo(scopeBar);
 		Label sysLabel = new Label(scopeBar, SWT.NONE);
 		sysLabel.setText(Messages.get("chat.scope.system"));
 		systemChoice = new Combo(scopeBar, SWT.READ_ONLY | SWT.DROP_DOWN);
@@ -1150,6 +1152,13 @@ public class ChatView extends ViewPart {
 		transportChoice.setToolTipText(Messages.get("chat.scope.transportTip"));
 		GridDataFactory.fillDefaults().grab(true, false).hint(160, SWT.DEFAULT).applyTo(transportChoice);
 		transportChoice.addListener(SWT.Selection, e -> chooseLater(this::chooseTransport));
+		scopeRefresh = new Button(scopeBar, SWT.PUSH);
+		scopeRefresh.setText("\u21bb");
+		scopeRefresh.setToolTipText(Messages.get("chat.scope.refreshTip"));
+		scopeRefresh.addListener(SWT.Selection, e -> {
+			requestsAt = 0; // e.g. a request created in SE09 or in Eclipse a moment ago
+			refreshScope();
+		});
 		scopeJob = Job.create(Messages.get("chat.scope.jobName"), monitor -> {
 			readScope();
 			return Status.OK_STATUS;
@@ -1280,6 +1289,7 @@ public class ChatView extends ViewPart {
 		boolean idle = running == null && shownScope != null;
 		boolean ownPackage = idle && shownScope.editorObject() == null;
 		systemChoice.setEnabled(running == null && !systemIds.isEmpty());
+		scopeRefresh.setEnabled(running == null);
 		packageChoice.setEnabled(ownPackage);
 		packageSearch.setEnabled(ownPackage);
 		transportChoice.setEnabled(idle && shownScope.pkg() != null && !shownScope.local());

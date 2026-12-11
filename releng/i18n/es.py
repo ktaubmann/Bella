@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "Paquete:",
  "chat.scope.packageTip": "Paquete de desarrollo de este chat: Bella solo usa objetos de cliente (Z*, Y*) de él y solo escribe en él. Escriba un nombre y pulse Intro, o elija uno de la lista.",
  "chat.scope.searchTip": "Buscar un paquete en el sistema SAP",
+ "chat.scope.refreshTip": "Volver a leer los sistemas y las órdenes abiertas",
  "chat.scope.transport": "Transporte:",
  "chat.scope.transportTip": "Su orden de transporte abierta para los cambios de este chat",
  "chat.scope.packageFirst": "elija primero un paquete",

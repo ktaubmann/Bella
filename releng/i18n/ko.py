@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "패키지:",
  "chat.scope.packageTip": "이 채팅의 개발 패키지: Bella는 고객 오브젝트(Z*, Y*)를 이 패키지에서만 사용하고 이 패키지에만 씁니다. 이름을 입력하고 Enter를 누르거나 목록에서 선택하세요.",
  "chat.scope.searchTip": "SAP 시스템에서 패키지 검색",
+ "chat.scope.refreshTip": "시스템과 열린 요청 다시 읽기",
  "chat.scope.transport": "전송:",
  "chat.scope.transportTip": "이 채팅의 변경 사항에 사용할 열린 전송 요청",
  "chat.scope.packageFirst": "먼저 패키지를 선택하세요",

@@ -255,6 +255,7 @@ MESSAGES = {
  "chat.scope.package": "包：",
  "chat.scope.packageTip": "此聊天的开发包：Bella 只使用其中的客户对象（Z*、Y*），也只写入此包。输入名称并按 Enter，或从列表中选择。",
  "chat.scope.searchTip": "在 SAP 系统中搜索包",
+ "chat.scope.refreshTip": "重新读取系统和未完成的请求",
  "chat.scope.transport": "传输：",
  "chat.scope.transportTip": "用于此聊天更改的您的未完成传输请求",
  "chat.scope.packageFirst": "请先选择包",

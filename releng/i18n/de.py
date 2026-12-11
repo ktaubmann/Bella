@@ -336,6 +336,7 @@ MESSAGES = {
  "chat.scope.package": "Paket:",
  "chat.scope.packageTip": "Entwicklungspaket dieses Chats: Bella verwendet Kundenobjekte (Z*, Y*) nur daraus und schreibt nur hinein. Namen eingeben und Enter drücken oder aus der Liste wählen.",
  "chat.scope.searchTip": "Paket im SAP-System suchen",
+ "chat.scope.refreshTip": "Systeme und offene Aufträge neu lesen",
  "chat.scope.transport": "Transport:",
  "chat.scope.transportTip": "Dein offener Transportauftrag für die Änderungen dieses Chats",
  "chat.scope.packageFirst": "zuerst ein Paket wählen",

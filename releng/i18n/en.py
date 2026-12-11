@@ -339,6 +339,7 @@ MESSAGES = {
  "chat.scope.package": "Package:",
  "chat.scope.packageTip": "Development package of this chat: Bella uses customer objects (Z*, Y*) only from it and writes only into it. Type a name and press Enter, or pick one from the list.",
  "chat.scope.searchTip": "Search for a package in the SAP system",
+ "chat.scope.refreshTip": "Read systems and open requests again",
  "chat.scope.transport": "Transport:",
  "chat.scope.transportTip": "Your open transport request for the changes of this chat",
  "chat.scope.packageFirst": "choose a package first",
