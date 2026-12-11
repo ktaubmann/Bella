@@ -67,7 +67,7 @@ import de.kiliantaubmann.bella.ui.views.ChatAsker;
 public class BellaPlugin extends AbstractUIPlugin {
 
 	public static final String ID = "de.kiliantaubmann.bella.ui";
-	public static final String VERSION = "0.9.14";
+	public static final String VERSION = "0.9.15";
 
 	private static BellaPlugin plugin;
 
