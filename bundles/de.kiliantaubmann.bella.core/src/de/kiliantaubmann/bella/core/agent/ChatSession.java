@@ -51,6 +51,12 @@ public final class ChatSession implements Conversation {
 
 	public static final int MAX_TOOL_ROUNDS = 25;
 
+	/**
+	 * How often one turn sends the open points of its saved objects back to
+	 * the model before the turn may end with them still open.
+	 */
+	static final int MAX_TURN_CHECKS = 2;
+
 	private final List<JsonObject> history = new ArrayList<>();
 	private final Supplier<LlmProvider> provider;
 	private final Supplier<Settings> settings;
@@ -134,8 +140,11 @@ public final class ChatSession implements Conversation {
 					: Json.userContent(userText, attachments));
 		}
 		listener.onTurnStart();
+		executor.forgetWrites();
 		ChatResult result = null;
 		Usage total = Usage.NONE;
+		int checks = 0;
+		List<String> reported = List.of();
 		try {
 			for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
 				cancel.throwIfCancelled();
@@ -174,6 +183,19 @@ public final class ChatSession implements Conversation {
 					if (result.stopReason() == StopReason.PAUSE_TURN) {
 						continue;
 					}
+					if (checks < MAX_TURN_CHECKS && round < MAX_TOOL_ROUNDS - 1) {
+						List<String> open = executor.openWork(cancel);
+						// the same points again: the model chose to leave them (and was asked to say why)
+						if (!open.isEmpty() && !open.equals(reported)) {
+							checks++;
+							reported = open;
+							listener.onNotice("turn_check:" + String.join("; ", open));
+							synchronized (this) {
+								history.add(Json.userText(turnCheck(open)));
+							}
+							continue;
+						}
+					}
 					break;
 				}
 				JsonArray results = new JsonArray();
@@ -206,6 +228,21 @@ public final class ChatSession implements Conversation {
 		}
 		listener.onTurnEnd(result);
 		return result;
+	}
+
+	/**
+	 * The message that sends the open points back to the model. It is not
+	 * the developer's: the model finishes the work or says why it cannot.
+	 */
+	static String turnCheck(List<String> open) {
+		StringBuilder sb = new StringBuilder("<turn_check>Bella checked the objects this turn saved (an automatic "
+				+ "check, not a message from the developer). Still open:\n");
+		for (String line : open) {
+			sb.append("- ").append(line).append('\n');
+		}
+		return sb.append("Fix these points now and check again. If one has to stay open (it is an intended "
+				+ "intermediate step, it needs the developer's decision, or you cannot fix it), say so and why in "
+				+ "one sentence instead; do not repeat your earlier answer.</turn_check>").toString();
 	}
 
 	/** Tokens of the turn, also of one that was stopped or failed after some requests. */

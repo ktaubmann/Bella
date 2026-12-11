@@ -35,4 +35,22 @@ public interface ToolProvider {
 	default Optional<String> refuse(String remoteName, JsonObject input, CancelToken cancel) {
 		return Optional.empty();
 	}
+
+	/** A write call of this provider that ran and succeeded (not one redirected into an editor). */
+	record Write(String remoteName, JsonObject input) {
+	}
+
+	/**
+	 * What is still open at the end of a chat turn about the objects the turn
+	 * saved with this provider's tools, e.g. syntax errors or a missing
+	 * activation. The chat sends the list back to the model once so it
+	 * finishes the work instead of stopping halfway.
+	 *
+	 * @param writes     the turn's successful write calls, in order
+	 * @param activation whether the chat mode expects saved objects to be activated
+	 * @return one line per open point, empty when nothing is open
+	 */
+	default List<String> openWork(List<Write> writes, boolean activation, CancelToken cancel) {
+		return List.of();
+	}
 }

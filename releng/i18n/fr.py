@@ -100,6 +100,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "La réponse a été tronquée à la limite de jetons (Préférences → Bella → Jetons de sortie max.).",
  "chat.notice.max_tokens_tool": "La réponse a été tronquée pendant la préparation d’un appel d’outil ; l’outil n’a pas été exécuté.",
  "chat.notice.max_rounds": "Bella s’est arrêtée après de nombreux appels d’outils. Demandez-lui de continuer si besoin.",
+ "chat.notice.turn_check": "Bella a vérifié les objets enregistrés et renvoyé les points ouverts au modèle : {0}",
  "chat.js.welcomeTitle": "Bonjour, je suis Bella", "chat.js.welcomeText": "Votre assistante pour ABAP dans Eclipse.",
  "chat.js.tip1": "Clic droit dans l’éditeur → Bella → Que se passe-t-il ici ?",
  "chat.js.tip2": "Le code du chat va uniquement dans l’éditeur – c’est vous qui sauvegardez et activez.",

@@ -128,6 +128,7 @@ MESSAGES = {
  "chat.notice.max_tokens": "Die Antwort wurde am Token-Limit abgeschnitten (Einstellungen → Bella → Max. Ausgabe-Tokens).",
  "chat.notice.max_tokens_tool": "Die Antwort wurde während eines Tool-Aufrufs abgeschnitten; das Tool wurde nicht ausgeführt.",
  "chat.notice.max_rounds": "Bella hat nach vielen Tool-Aufrufen angehalten. Bei Bedarf einfach „weiter“ schreiben.",
+ "chat.notice.turn_check": "Bella hat die gespeicherten Objekte geprüft und die offenen Punkte an das Modell zurückgegeben: {0}",
  "chat.js.welcomeTitle": "Hallo, ich bin Bella",
  "chat.js.welcomeText": "Deine Assistentin für ABAP in Eclipse.",
  "chat.js.tip1": "Rechtsklick im Editor → Bella → Was passiert hier?",
