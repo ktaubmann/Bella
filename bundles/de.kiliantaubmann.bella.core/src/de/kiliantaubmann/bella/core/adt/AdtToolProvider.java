@@ -219,7 +219,9 @@ public final class AdtToolProvider implements ToolProvider {
 			"integer", "TABL/DTT: size category 0-9.", "logging", "boolean", "TABL/DTT: log data changes.",
 			"buffering_allowed", "string", "TABL/DTT: N not allowed, A allowed but off, X on.", "buffering_type",
 			"string", "TABL/DTT: \"\" none, P single records, G generic, X full.", "buffering_key_fields", "integer",
-			"TABL/DTT: key fields of generic buffering." };
+			"TABL/DTT: key fields of generic buffering.", "load_unit", "string",
+			"TABL/DTT: P (page preferred), only on an activated column-store table; SAP applies it when it creates "
+					+ "the database table, an existing one keeps its load unit." };
 
 	private static String[] createProps() {
 		List<String> p = new ArrayList<>(List.of(objectProps("description", "string",
@@ -1647,12 +1649,16 @@ public final class AdtToolProvider implements ToolProvider {
 			}
 			List<String> tadir = new ArrayList<>();
 			String tadirPackage = "";
+			boolean deleted = false;
 			for (List<String> r : rows.rows()) {
 				if (r.size() >= 7 && r.get(2).trim().equalsIgnoreCase(name)) {
 					tadirPackage = r.get(3).trim();
+					// DELFLAG X: deleted, the entry stays until the request with the deletion is released (ARC-1 #1404)
+					boolean flagged = r.get(6).trim().equalsIgnoreCase("X");
+					deleted |= flagged;
 					tadir.add(r.get(0).trim() + " " + r.get(1).trim() + " package " + tadirPackage + ", author "
 							+ r.get(4).trim() + ", source system " + r.get(5).trim()
-							+ (r.get(6).isBlank() ? "" : ", deletion flag " + r.get(6).trim()));
+							+ (flagged ? ", deleted" : r.get(6).isBlank() ? "" : ", deletion flag " + r.get(6).trim()));
 				}
 			}
 			if (adt.isEmpty() && tadir.isEmpty()) {
@@ -1669,7 +1675,11 @@ public final class AdtToolProvider implements ToolProvider {
 			}
 			sb.append(name).append(":\n  ADT: ").append(adt.isEmpty() ? "not found" : String.join("; ", adt))
 					.append("\n  TADIR: ").append(tadir.isEmpty() ? "no entry" : String.join("; ", tadir)).append('\n');
-			if (adt.isEmpty() && !tadir.isEmpty()) {
+			if (adt.isEmpty() && deleted) {
+				sb.append("  Deleted: TADIR keeps the entry with its deletion flag until the transport request that "
+						+ "records the deletion is released. It is no leftover: do not clean it up, or the deletion is "
+						+ "not transported.\n");
+			} else if (adt.isEmpty() && !tadir.isEmpty()) {
 				sb.append("  Only in TADIR: likely an entry left by an aborted create or delete; check it in SE03 "
 						+ "before creating an object of that name.\n");
 			} else if (!adt.isEmpty() && tadir.isEmpty()) {
@@ -2726,8 +2736,7 @@ public final class AdtToolProvider implements ToolProvider {
 			if (sub == null) {
 				return ToolResult.error("part is hitlist, statements or db_accesses.");
 			}
-			return ToolResult.ok(AdtDiagnostics.cut(AdtDiagnostics.compact(AdtDiagnostics.get(c,
-					AdtDiagnostics.TRACES + "/" + traceId + "/" + sub, "application/xml", cancel), 300)));
+			return ToolResult.ok(AdtDiagnostics.traceAnalysis(c, traceId, sub, max, cancel));
 		}
 		case "trace_requests" -> {
 			String u = user == null || user.isBlank() ? s.user() : user;
@@ -4082,7 +4091,7 @@ public final class AdtToolProvider implements ToolProvider {
 		String table = requiredName(in).toUpperCase(Locale.ROOT);
 		if (!AdtTableSettings.changes(in)) {
 			return ToolResult.error("Give at least one of data_class, size_category, logging, buffering_allowed, "
-					+ "buffering_type, buffering_key_fields.");
+					+ "buffering_type, buffering_key_fields, load_unit.");
 		}
 		String uri = AdtTableSettings.uri(table);
 		String[] version = new String[1];

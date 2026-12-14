@@ -46,7 +46,9 @@ class AdtOpsTest {
 						+ "</atom:entry>")))
 				.route("GET /sap/bc/adt/runtime/traces/abaptraces/T1/statements", r -> FakeAdt.ok(
 						"<trc:statements xmlns:trc=\"http://www.sap.com/adt/runtime/traces/abaptraces\"><trc:statement "
-								+ "trc:id=\"1\" trc:description=\"SELECT ZTAB\" trc:hitCount=\"40\"/></trc:statements>"))
+								+ "id=\"1\" callLevel=\"2\" text=\"Select\" variable=\"ZTAB\"><trc:grossTime time=\"40\" "
+								+ "percentage=\"1.5\"/><trc:traceEventNetTime time=\"40\" percentage=\"1.5\"/>"
+								+ "</trc:statement></trc:statements>"))
 				.route("POST /sap/bc/adt/datapreview/freestyle", r -> {
 					sql.add(r.body());
 					return FakeAdt.ok("<dataPreview:tableData xmlns:dataPreview=\"http://www.sap.com/adt/dataPreview\">"
@@ -61,7 +63,8 @@ class AdtOpsTest {
 
 		assertEquals("- Downtime | 2026-10-07T08:00:00Z | ADMIN | From 18:00 until 20:00 | id 1\n",
 				call(p, "adt_diagnose", "{\"action\":\"system_messages\"}").content());
-		assertEquals("statement: description=SELECT ZTAB hitCount=40 id=1\n", call(p, "adt_diagnose",
+		assertEquals("Call sequence (level | what | gross | net | program | from; times in µs):\n"
+				+ "- 2 | Select ZTAB | 40 (1.5%) | 40 (1.5%) |  | \n", call(p, "adt_diagnose",
 				"{\"action\":\"traces\",\"id\":\"/sap/bc/adt/runtime/traces/abaptraces/T1\",\"part\":\"statements\"}")
 				.content());
 		assertTrue(call(p, "adt_diagnose", "{\"action\":\"traces\",\"id\":\"T1/../x\"}").isError());

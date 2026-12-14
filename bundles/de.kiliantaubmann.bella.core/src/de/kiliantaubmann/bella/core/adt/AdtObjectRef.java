@@ -94,7 +94,7 @@ public record AdtObjectRef(String uri, String name, String type, String packageN
 		return URLEncoder.encode(name.toLowerCase(Locale.ROOT), StandardCharsets.UTF_8).replace("%2F", "%2f");
 	}
 
-	private static final String PROGRAM_INCLUDES = "/sap/bc/adt/programs/includes/";
+	static final String PROGRAM_INCLUDES = "/sap/bc/adt/programs/includes/";
 
 	/** Strips fragments ({@code #start=…}) and source suffixes to get the object URI. */
 	public static String objectUri(String uri) {

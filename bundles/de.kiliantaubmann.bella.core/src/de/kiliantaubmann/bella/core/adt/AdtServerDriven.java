@@ -68,8 +68,9 @@ final class AdtServerDriven {
 		add("EVTO", "/sap/bc/adt/businessservices/evtoevo", "RAP event object", "EVTO/EVO", BLUES_V2, BLUE, true);
 		add("COTA", "/sap/bc/adt/conn/commtargets", "communication target", "COTA/TYP", BLUES_V1, BLUE, true);
 		add("UIAD", "/sap/bc/adt/fiori/uiad", "launchpad app descriptor item", "UIAD/TYP", BLUES_V2, BLUE, true);
-		add("APLO", "/sap/bc/adt/applicationlog/objects", "application log object", "APLO/TYP", BLUES_V1, BLUE,
-				true);
+		// SAP drops what it does not accept here too, so the source is checked against its schema (ARC-1 #1352)
+		TYPES.put("APLO", new Type("APLO", "/sap/bc/adt/applicationlog/objects", "application log object", "APLO/TYP",
+				BLUES_V1, BLUE, true, false, true));
 		add("SAJC", "/sap/bc/adt/applicationjob/catalogs", "application job catalog entry", "SAJC", BLUES_V2, BLUE,
 				true);
 		add("SAJT", "/sap/bc/adt/applicationjob/templates", "application job template", "SAJT", BLUES_V2, BLUE,

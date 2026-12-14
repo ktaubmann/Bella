@@ -269,6 +269,128 @@ final class AdtDiagnostics {
 		return String.join("/", out);
 	}
 
+	/**
+	 * Part of a profiler trace's analysis: {@code hitlist}, {@code statements}
+	 * or {@code dbAccesses}, one line per entry, at most {@code max} entries.
+	 * SAP sends times and programs as child elements ({@code trc:grossTime},
+	 * {@code trc:callingProgram}), not as attributes (ARC-1 #1308, verified on
+	 * 7.50, 7.58 and 8.16). The call sequence ({@code statements}) exists only
+	 * for traces that were not aggregated.
+	 */
+	static String traceAnalysis(AdtClient c, String traceId, String part, int max, CancelToken cancel)
+			throws IOException {
+		AdtResponse r = c.exchange(AdtRequest.get(TRACES + "/" + traceId + "/" + part, "application/xml"), cancel);
+		if (!r.ok() && r.body() != null && r.body().contains("invalidRequestForAggregatedTraces")) {
+			return "This trace is aggregated, so SAP keeps no call sequence for it ('statements'). Read part 'hitlist' "
+					+ "(where the time goes) or 'db_accesses' (tables, counts, access times) instead.";
+		}
+		if (r.status() == 404) {
+			throw new AdtException(404, "No trace " + traceId + ", or no " + part + " for it.");
+		}
+		if (!r.ok()) {
+			throw new AdtException(r.status(), AdtErrors.message(r));
+		}
+		return traceText(r.body(), part, max);
+	}
+
+	static String traceText(String xml, String part, int max) throws IOException {
+		if (xml == null || xml.isBlank()) {
+			return "Empty.";
+		}
+		org.w3c.dom.Document doc = AdtXml.parse(xml);
+		String entry = switch (part) {
+		case "hitlist" -> "entry";
+		case "statements" -> "statement";
+		default -> "dbAccess";
+		};
+		List<Element> entries = AdtXml.elements(doc, entry);
+		if (entries.isEmpty()) {
+			return cut(compact(xml, 300));
+		}
+		StringBuilder sb = new StringBuilder(switch (part) {
+		case "hitlist" -> "Hit list (SAP's order, by net time; times in µs, % of the trace): hits | gross | net | "
+				+ "what | called program | from\n";
+		case "statements" -> "Call sequence (level | what | gross | net | program | from; times in µs):\n";
+		default -> "DB accesses (table | statement | type | count, buffered | time total (database, application "
+				+ "server) in µs, % of the trace | from)" + total(doc) + ":\n";
+		});
+		int n = 0;
+		for (Element e : entries) {
+			if (n == max) {
+				sb.append("… ").append(entries.size() - max).append(" more of ").append(entries.size())
+						.append(" not shown; raise max_results (up to 200) for more.\n");
+				break;
+			}
+			n++;
+			List<String> cols = new ArrayList<>();
+			switch (part) {
+			case "hitlist" -> {
+				cols.add(AdtXml.attr(e, "hitCount"));
+				cols.add(time(e, "grossTime"));
+				cols.add(time(e, "traceEventNetTime"));
+				cols.add(AdtXml.attr(e, "description").trim().replaceAll("\\s+", " "));
+				cols.add(program(e, "calledProgram"));
+				cols.add(program(e, "callingProgram"));
+			}
+			case "statements" -> {
+				cols.add(AdtXml.attr(e, "callLevel"));
+				cols.add((AdtXml.attr(e, "text").trim() + " " + AdtXml.attr(e, "variable").trim()).trim());
+				cols.add(time(e, "grossTime"));
+				cols.add(time(e, "traceEventNetTime"));
+				cols.add(program(e, "calledProgram"));
+				cols.add(program(e, "callingProgram"));
+			}
+			default -> {
+				cols.add(AdtXml.attr(e, "tableName"));
+				cols.add(AdtXml.attr(e, "statement"));
+				cols.add(AdtXml.attr(e, "type"));
+				cols.add(AdtXml.attr(e, "totalCount") + ", " + AdtXml.attr(e, "bufferedCount"));
+				Element t = first(e, "accessTime");
+				cols.add(t == null ? "" : AdtXml.attr(t, "total") + " (" + AdtXml.attr(t, "database") + ", "
+						+ AdtXml.attr(t, "applicationServer") + ") " + AdtXml.attr(t, "ratioOfTraceTotal") + "%");
+				cols.add(program(e, "callingProgram"));
+			}
+			}
+			sb.append("- ").append(String.join(" | ", cols)).append('\n');
+		}
+		return cut(sb.toString());
+	}
+
+	private static String total(org.w3c.dom.Document doc) {
+		String t = AdtXml.attr(doc.getDocumentElement(), "totalDbTime");
+		return t.isBlank() ? "" : ", database time in total " + t + " µs";
+	}
+
+	/** The first child element of that local name, null if there is none. */
+	private static Element first(Element e, String localName) {
+		for (Node n = e.getFirstChild(); n != null; n = n.getNextSibling()) {
+			if (n instanceof Element child && localName.equals(child.getLocalName())) {
+				return child;
+			}
+		}
+		return null;
+	}
+
+	private static String time(Element e, String localName) {
+		Element t = first(e, localName);
+		return t == null ? "" : AdtXml.attr(t, "time") + " (" + AdtXml.attr(t, "percentage") + "%)";
+	}
+
+	/** Object and line of a program reference, else its ABAP program (context). */
+	private static String program(Element e, String localName) {
+		Element p = first(e, localName);
+		if (p == null) {
+			return "";
+		}
+		String name = AdtXml.attr(p, "name");
+		String uri = AdtXml.attr(p, "uri");
+		if (!name.isBlank()) {
+			int line = AdtClient.lineOf(uri);
+			return name + (line > 0 ? " line " + line : "");
+		}
+		return AdtXml.attr(p, "context");
+	}
+
 	/** Path of a trace request to cancel; only ids below the requests collection are accepted. */
 	static String traceRequestPath(String id) throws AdtException {
 		String prefix = TRACES + "/requests/";

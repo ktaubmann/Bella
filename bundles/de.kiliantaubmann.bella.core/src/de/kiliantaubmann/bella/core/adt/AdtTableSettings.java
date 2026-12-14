@@ -50,7 +50,7 @@ final class AdtTableSettings {
 	 * @param version active, inactive or new (not activated with the table yet)
 	 */
 	record Settings(String table, String version, String dataClass, String sizeCategory, String bufferingAllowed,
-			String bufferingType, String bufferingKeyFields, String logging, String storageType) {
+			String bufferingType, String bufferingKeyFields, String logging, String storageType, String loadUnit) {
 	}
 
 	static Settings parse(String xml) throws IOException {
@@ -62,7 +62,7 @@ final class AdtTableSettings {
 		}
 		return new Settings(table.toUpperCase(Locale.ROOT), AdtXml.attr(root, "version"), text(d, "dataClassCategory"),
 				text(d, "sizeCategory"), text(d, "allowed"), text(d, "type"), text(d, "areaKeyFields"),
-				text(d, "loggingEnabled"), text(d, "storageType"));
+				text(d, "loggingEnabled"), text(d, "storageType"), text(d, "loadUnit"));
 	}
 
 	private static String text(Document d, String localName) {
@@ -90,8 +90,12 @@ final class AdtTableSettings {
 		if (s.storageType() != null && !s.storageType().isEmpty()) {
 			o.addProperty("storage_type", s.storageType());
 		}
+		if (s.loadUnit() != null && !s.loadUnit().isEmpty()) {
+			o.addProperty("load_unit", s.loadUnit());
+		}
 		return "Technical settings of table " + s.table() + ". buffering_allowed: N not allowed, A allowed but off, X on; "
-				+ "buffering_type: \"\" none, P single records, G generic (buffering_key_fields), X full. Change them "
+				+ "buffering_type: \"\" none, P single records, G generic (buffering_key_fields), X full; storage_type "
+				+ "C column store, load_unit P page preferred. Change them "
 				+ "with adt_write_metadata type TABL/DTT (same keys), then activate"
 				+ ("new".equals(s.version()) ? " the table: new settings are activated with it." : " type TABL/DTT.")
 				+ "\n" + Json.PRETTY.toJson(o);
@@ -100,7 +104,7 @@ final class AdtTableSettings {
 	/** Whether the call changes anything; {@code adt_write_metadata} refuses an empty change. */
 	static boolean changes(JsonObject in) {
 		return List.of("data_class", "size_category", "logging", "buffering_allowed", "buffering_type",
-				"buffering_key_fields").stream().anyMatch(in::has);
+				"buffering_key_fields", "load_unit").stream().anyMatch(in::has);
 	}
 
 	/** The value of a field the call gives, null if it leaves it out; a field without a value is refused. */
@@ -175,6 +179,23 @@ final class AdtTableSettings {
 						"\\d{1,3}", "buffering_key_fields is the number of key fields of generic buffering"));
 			}
 			out = out.substring(0, start) + block + out.substring(end);
+		}
+		String loadUnit = given(in, "load_unit");
+		if (loadUnit != null) {
+			// only Page Preferred, and only where SAP accepts it (ARC-1 #1336, verified on 7.58 and 8.16)
+			if (!loadUnit.trim().equalsIgnoreCase("P")) {
+				throw new AdtException(400, "load_unit can only be set to P (page preferred).");
+			}
+			Settings s = parse(xml);
+			String current = s.loadUnit() == null ? null : s.loadUnit().trim();
+			if ("new".equals(s.version()) || !"C".equals(s.storageType()) || current == null
+					|| !current.isEmpty() && !current.equals("P")) {
+				throw new AdtException(400, "load_unit P needs an activated column-store table (storage_type C) whose "
+						+ "load unit is empty or already P.");
+			}
+			if (current.isEmpty()) {
+				out = replace(out, prefix, "loadUnit", "P");
+			}
 		}
 		AdtXml.parse(out); // never PUT a broken document
 		return out;

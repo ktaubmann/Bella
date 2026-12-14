@@ -1009,6 +1009,11 @@ public final class AdtClient {
 			if (!put.ok()) {
 				throw new AdtException(put.status(), "Could not write source: " + AdtErrors.message(put));
 			}
+			if (put.status() == 202) {
+				// only 200 and 204 confirm the PUT of an existing resource (ARC-1 #1367)
+				throw new AdtException(202, "SAP accepted the source (HTTP 202) but did not confirm that it was saved. "
+						+ "Read the object back before changing it again.");
+			}
 		});
 	}
 
@@ -1249,10 +1254,14 @@ public final class AdtClient {
 	 */
 	public List<Message> syntaxCheck(String objectUri, String source, boolean inactive, CancelToken cancel)
 			throws IOException {
+		IncludeContext context = includeContext(objectUri, cancel);
+		if (context.mains() > 1) {
+			return List.of(context.ambiguous(objectUri));
+		}
 		StringBuilder body = new StringBuilder()
 				.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
 				.append("<chkrun:checkObjectList xmlns:chkrun=\"http://www.sap.com/adt/checkrun\" xmlns:adtcore=\"http://www.sap.com/adt/core\">")
-				.append("<chkrun:checkObject adtcore:uri=\"").append(AdtXml.escape(objectUri))
+				.append("<chkrun:checkObject adtcore:uri=\"").append(AdtXml.escape(context.uri(objectUri)))
 				.append("\" chkrun:version=\"").append(source != null || inactive ? "inactive" : "active").append("\">");
 		if (source != null) {
 			body.append("<chkrun:artifacts><chkrun:artifact chkrun:contentType=\"text/plain; charset=utf-8\" chkrun:uri=\"")
@@ -1275,11 +1284,75 @@ public final class AdtClient {
 				.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
 				.append("<chkrun:checkObjectList xmlns:chkrun=\"http://www.sap.com/adt/checkrun\" xmlns:adtcore=\"http://www.sap.com/adt/core\">");
 		for (String uri : objectUris) {
-			body.append("<chkrun:checkObject adtcore:uri=\"").append(AdtXml.escape(uri))
+			body.append("<chkrun:checkObject adtcore:uri=\"").append(AdtXml.escape(includeContext(uri, cancel).uri(uri)))
 					.append("\" chkrun:version=\"").append(inactive.test(uri) ? "inactive" : "active").append("\"/>");
 		}
 		body.append("</chkrun:checkObjectList>");
 		return runCheck(body.toString(), cancel);
+	}
+
+	/**
+	 * The main program a program include is checked and activated in. SAP
+	 * checks an include only within a main program, and 7.50 activates one only
+	 * with it ("Select a master program"); Eclipse and ARC-1 pass it as
+	 * {@code ?context=}. The include's metadata names it ({@code contextRef})
+	 * only when there is exactly one.
+	 *
+	 * @param main  URI of the only main program, null if there is none or several
+	 * @param mains number of main programs SAP counts
+	 */
+	record IncludeContext(String main, int mains) {
+
+		static final IncludeContext NONE = new IncludeContext(null, 0);
+
+		/** The URI to check or activate: with the main program as context where there is one. */
+		String uri(String objectUri) {
+			return main == null ? objectUri : objectUri + "?context=" + enc(main);
+		}
+
+		Message ambiguous(String objectUri) {
+			String name = objectUri.substring(objectUri.lastIndexOf('/') + 1).toUpperCase(Locale.ROOT);
+			return new Message("Warning", "Not checked: include " + name + " belongs to " + mains + " main programs, and "
+					+ "SAP checks an include only within one of them. Check the program or function group that includes "
+					+ "it instead.", "", 0);
+		}
+	}
+
+	/** See {@link IncludeContext}; any other object, or an include whose metadata cannot be read, has none. */
+	IncludeContext includeContext(String objectUri, CancelToken cancel) throws IOException {
+		if (!objectUri.startsWith(AdtObjectRef.PROGRAM_INCLUDES) || objectUri.contains("?")
+				|| objectUri.indexOf('/', AdtObjectRef.PROGRAM_INCLUDES.length()) >= 0) {
+			return IncludeContext.NONE;
+		}
+		AdtResponse r = exchange(transport, AdtRequest.get(objectUri, "application/*"), cancel);
+		if (!r.ok()) {
+			return IncludeContext.NONE; // SAP's own answer to the check or activation tells what is wrong
+		}
+		return parseIncludeContext(r.body());
+	}
+
+	static IncludeContext parseIncludeContext(String xml) {
+		try {
+			Element root = AdtXml.parse(xml).getDocumentElement();
+			if (!"abapInclude".equals(root.getLocalName())) {
+				return IncludeContext.NONE;
+			}
+			int count;
+			try {
+				count = Integer.parseInt(AdtXml.attr(root, "contextRefCount").trim());
+			} catch (NumberFormatException e) {
+				count = 0;
+			}
+			List<Element> refs = AdtXml.elements(root, "contextRef");
+			String uri = refs.size() == 1 ? AdtXml.attr(refs.get(0), "uri") : "";
+			// 8.16 lists no main program it never generated; the URI goes into a query, so only plain ADT paths
+			if (count == 1 && uri.matches("/sap/bc/adt/[A-Za-z0-9_%/.$-]+") && !uri.contains("..")) {
+				return new IncludeContext(uri, 1);
+			}
+			return new IncludeContext(null, count);
+		} catch (IOException | RuntimeException e) {
+			return IncludeContext.NONE;
+		}
 	}
 
 	private List<Message> runCheck(String body, CancelToken cancel) throws IOException {
@@ -1876,7 +1949,12 @@ public final class AdtClient {
 	 */
 	private List<Message> activateOnce(List<AdtObjectRef> objects, List<AdtObjectRef> requested, CancelToken cancel)
 			throws IOException {
-		String body = activationBody(objects);
+		List<String> uris = new ArrayList<>();
+		for (AdtObjectRef o : objects) {
+			IncludeContext context = includeContext(AdtObjectRef.objectUri(o.uri()), cancel);
+			uris.add(context.main() == null ? o.uri() : context.uri(AdtObjectRef.objectUri(o.uri())));
+		}
+		String body = activationBody(objects, uris);
 		AdtResponse r = send(AdtRequest.post("/sap/bc/adt/activation?method=activate&preauditRequested=true",
 				"application/xml", body, "application/xml"), cancel);
 		List<Message> msgs = parseActivationMessages(r.body());
@@ -1898,11 +1976,13 @@ public final class AdtClient {
 		return out;
 	}
 
-	private static String activationBody(List<AdtObjectRef> objects) {
+	/** @param uris the URI to send per object, a program include's with its main program as context */
+	private static String activationBody(List<AdtObjectRef> objects, List<String> uris) {
 		StringBuilder body = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
 				.append("<adtcore:objectReferences xmlns:adtcore=\"http://www.sap.com/adt/core\">");
-		for (AdtObjectRef o : objects) {
-			body.append("<adtcore:objectReference adtcore:uri=\"").append(AdtXml.escape(o.uri()))
+		for (int i = 0; i < objects.size(); i++) {
+			AdtObjectRef o = objects.get(i);
+			body.append("<adtcore:objectReference adtcore:uri=\"").append(AdtXml.escape(uris.get(i)))
 					.append("\" adtcore:name=\"").append(AdtXml.escape(o.name().toUpperCase(Locale.ROOT)))
 					.append("\"/>");
 		}

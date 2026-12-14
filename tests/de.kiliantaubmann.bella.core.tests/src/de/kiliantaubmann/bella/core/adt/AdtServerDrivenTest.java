@@ -29,6 +29,8 @@ class AdtServerDrivenTest {
 					return FakeAdt.ok("");
 				})
 				.route("GET " + uri + "/source/main", r -> new AdtResponse(200, "application/json", source))
+				.route("GET " + uri + "/schema", r -> new AdtResponse(200, "application/json",
+						"{\"type\":\"object\",\"properties\":{\"header\":{\"type\":\"object\"}}}"))
 				.route("GET " + uri, r -> FakeAdt.ok(meta))
 				.route("POST " + collection, r -> {
 					writes.add(r);
